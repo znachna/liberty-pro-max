@@ -29,8 +29,15 @@
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 #include "touch_controls.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 namespace recomp::gen {
+
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry);
+#endif
 
 using namespace hook;
 
@@ -430,6 +437,10 @@ void hook_00A604E1(Ctx& c) {
     f_00997820(release);
     aimDecision.reacquire = !Rd32(slot);
   }
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  if (aimDecision.active && aimDecision.touchscreen && !aimDecision.arrow)
+    GtaivTouchAcquire(c,c.esi,aimDecision.reacquire);
+#endif
   CmpFlags<4>(c, Rd32(slot), 0);
 }
 

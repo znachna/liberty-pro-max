@@ -70,10 +70,14 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
 - Drag on the left to move. The centre stays at the first touch. Hold
   **Run** to sprint. Double-tap **Run** to jump outside combat. The
   separate Jump button remains under **…**. Drag on the right or
-  drag Fire while shooting to turn the camera. Use the two arrows to steer
-  while driving, or drag the left stick for finer turns.
+  drag Fire while shooting to turn the camera.
+- In a vehicle, slide between the left and right arrows to steer or use
+  the left stick for fine turns. Slide between gas and brake on the right.
+  Hold brake to reverse after stopping. The handbrake sits above the pedals.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
-  at a bed or to enter a car. **Pick up (LB)** handles other interactions.
+  for scripted actions. A bed icon appears at a save prompt. A car button
+  appears near a usable vehicle and points to it when in view. The game
+  handles entry and chooses the door. **Pick up (LB)** handles other interactions.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.
@@ -86,8 +90,11 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   an alternate punch, and holding alternates punches and kicks. Both
   follow-ups require a live target. **Run** acts as dodge in melee stance.
   The extra controls include manual Kick and Aim.
-- With a gun, tap **Aim** to toggle aim or hold for temporary aim.
-  Swipe on Aim to cycle targets. Fire alone can also aim for you.
+- With a gun, press **Aim** once to stay aimed and again to release.
+  Swipe on Aim to cycle targets. With touch auto-aim enabled, the closest
+  eligible person in range has priority even outside the camera view.
+  Tap a visible person to select them without firing. Drag to look around.
+  Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.
   Tap Weapon to cycle forward or swipe left to cycle back.
 - **Extras** contains Touch auto-aim, Auto-switch on kill and Manual

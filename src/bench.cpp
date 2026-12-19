@@ -39,6 +39,10 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon w
 
 namespace recomp::gen {
 
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
+#endif
+
 void MainLoopWaitRender(Ctx& c);  // perf.cpp: 008A1860's lifted body, timed
 
 namespace {
@@ -62,6 +66,7 @@ enum : uint32_t {
   IS_CHAR_IN_ANY_CAR = 0x71184DA3,
   IS_PAUSE_MENU_ACTIVE = 0x6C4568A7,
   IS_MOBILE_PHONE_CALL_ONGOING = 0x698F6172,
+  IS_PLAYER_CONTROL_ON = 0x30CD2F1F,
   GET_TIME_OF_DAY = 0x384B3876,
   GET_INTERIOR_FROM_CHAR = 0x028227F7,
 };
@@ -181,7 +186,7 @@ void f_008A1860(Ctx& c) {
     // 004BF967 sets the phone flag, 00491FBE clears it. 00492880
     // checks it before drawing the phone, including incoming calls.
     const bool phone = in_game && Rd8(0x01792CB5);
-    bool in_vehicle = false, menu = Rd8(0x010FC63F) != 0, call = false;
+    bool in_vehicle = false, menu = Rd8(0x010FC63F) != 0, call = false, controls = false;
     if (in_game) {
       c.esp -= kSize;
       const uint32_t base = uint32_t(c.esp) & ~0xFu;
@@ -192,7 +197,11 @@ void f_008A1860(Ctx& c) {
       in_vehicle = (Native(c, base, IS_CHAR_IN_ANY_CAR, {Rd32(base + kOut)}) & 0xFF) != 0;
       menu |= (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
       if (phone && !menu) call = (Native(c, base, IS_MOBILE_PHONE_CALL_ONGOING, {}) & 255) != 0;
+      if (!menu && !phone && !in_vehicle && !save && touch::overlayActive.load())
+        controls = uint8_t(Native(c,base,IS_PLAYER_CONTROL_ON,{player})) &&
+                   !uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
     }
+    GtaivTouchScene(c,controls ? player_ped : 0,weapon == touch::Weapon::Gun);
     // Like the lock-on hooks, require a ped in the player's target slot.
     // Without a lock, alternate punch (Y) could put the player in a car.
     const uint32_t target = in_game && !menu && !in_vehicle && !phone &&

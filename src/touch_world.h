@@ -1,0 +1,99 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+
+namespace touch {
+struct WorldPoint { float x, y, z; };
+struct ScreenPoint { float x, y; };
+struct CarHint { bool nearby = false, visible = false; ScreenPoint point{}; };
+constexpr uint32_t noHandle = 0xffffffffu;
+
+inline float Distance2(WorldPoint a, WorldPoint b) {
+  const float x=a.x-b.x, y=a.y-b.y, z=a.z-b.z;
+  return x*x + y*y + z*z;
+}
+inline bool NearCar(WorldPoint player, WorldPoint car, bool current) {
+  const float range = current ? 5.f : 4.4f;
+  return std::abs(player.z-car.z) < 2.1f && Distance2(player,car) <= range*range;
+}
+
+// Measure a tap against the projected body segment in screen-height units.
+// Keep distant people tappable without expanding large nearby targets too far.
+inline float BodyHit(ScreenPoint p, ScreenPoint lower, ScreenPoint upper, float aspect) {
+  const float dx=(upper.x-lower.x)*aspect, dy=upper.y-lower.y;
+  const float x=(p.x-lower.x)*aspect, y=p.y-lower.y;
+  const float len2=dx*dx+dy*dy;
+  const float t=std::clamp((x*dx+y*dy)/std::max(.000001f,len2),0.f,1.f);
+  const float d2=(x-t*dx)*(x-t*dx)+(y-t*dy)*(y-t*dy);
+  const float radius=std::clamp(.22f*std::sqrt(len2),.032f,.09f);
+  return d2 <= radius*radius ? d2 : -1.f;
+}
+
+struct Pick { ScreenPoint point; float aspect; uint64_t serial; };
+
+// No guest pointers cross threads. Generation-tagged pool handles are
+// validated again on the game thread when the virtual LT reaches the player.
+class WorldInput {
+  std::mutex mutex;
+  uint64_t serial = 0;
+  std::optional<Pick> pending;
+  uint32_t ready = noHandle, requested = noHandle;
+  bool fresh = false;
+  CarHint car{};
+ public:
+  void tap(ScreenPoint point, float aspect) {
+    std::lock_guard lock(mutex);
+    pending = Pick{point,aspect,++serial};
+    ready = requested = noHandle;
+  }
+  std::optional<Pick> takeTap() {
+    std::lock_guard lock(mutex);
+    auto p = pending;
+    pending.reset();
+    return p;
+  }
+  void resolve(Pick p, uint32_t handle) {
+    std::lock_guard lock(mutex);
+    if (p.serial == serial) ready = handle;
+  }
+  bool latch() {
+    std::lock_guard lock(mutex);
+    if (ready == noHandle) return false;
+    requested = ready;
+    ready = noHandle;
+    fresh = true;
+    return true;
+  }
+  void nearest() {
+    std::lock_guard lock(mutex);
+    fresh = true;
+  }
+  bool takeTarget(uint32_t& handle) {
+    std::lock_guard lock(mutex);
+    handle = requested;
+    requested = noHandle;
+    const bool result = fresh;
+    fresh = false;
+    return result;
+  }
+  void clear() {
+    std::lock_guard lock(mutex);
+    ++serial;
+    pending.reset();
+    fresh = false;
+    requested = ready = noHandle;
+  }
+  void nearby(CarHint value) { std::lock_guard lock(mutex); car = value; }
+  CarHint nearby() { std::lock_guard lock(mutex); return car; }
+};
+inline WorldInput world;
+
+inline float Steer(float previous, int direction, double seconds) {
+  const float step = float(seconds) * (direction == 0 ? 14.f : previous*direction < 0 ? 18.f : 8.f);
+  return previous + std::clamp(float(direction)-previous,-step,step);
+}
+}  // namespace touch

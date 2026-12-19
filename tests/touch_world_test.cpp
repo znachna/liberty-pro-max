@@ -1,0 +1,127 @@
+// Run real pool walking and selection with deterministic game queries.
+#include "runtime/runtime.h"
+#include "touch_controls.h"
+#include "touch_world.h"
+#include <bit>
+#include <cstdio>
+
+namespace recomp {
+namespace gen {
+void GtaivTouchScene(const Ctx&, uint32_t, bool);
+void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
+}
+constexpr uint32_t player=0x40000, behind=0x42000, front=0x44000, car=0x60000;
+constexpr uint32_t view=0x80000, info=0x82000, tags=0x30000;
+static uint32_t blocked, denied;
+static bool driveable=true;
+static int errors;
+#define CHECK(expr) do { if (!(expr)) { ++errors; std::fprintf(stderr,"%d: %s\n",__LINE__,#expr); } } while (0)
+static uint32_t bits(float v) { return std::bit_cast<uint32_t>(v); }
+uint64_t TouchWorldCall(Ctx& c, gaddr address, std::initializer_list<uint64_t> args) {
+  const auto a=args.begin();
+  switch (address) {
+    case 0x008DDEB0: return info;
+    case 0x00847CC0: return view;
+    case 0x00B5C9E0:
+      if (std::bit_cast<float>(uint32_t(a[1]))<0) return 0;
+      Wr32(a[4],bits(.7f));
+      Wr32(a[5],bits(.5f-.1f*std::bit_cast<float>(uint32_t(a[2]))));
+      return 1;
+    case 0x00B21050: return driveable;
+    case 0x00998D90:
+      CHECK(c.ecx==player+0xE7C);
+      return a[1]!=denied;
+    case 0x00999010: return a[0]==blocked;
+    case 0x009CBE30:
+      CHECK(c.ecx==player+0x2B0);
+      Wr32(player+0x3A8,a[0]);
+      return 0;
+    default: CHECK(false); return 0;
+  }
+}
+static void pool(uint32_t slot,uint32_t pool,uint32_t base,uint32_t flags,int count) {
+  Wr32(slot,pool);
+  Wr32(pool,base);
+  Wr32(pool+4,flags);
+  Wr32(pool+8,count);
+  Wr32(pool+12,0x2000);
+  for (int i=0;i<count;++i) {
+    const auto entity=base+i*0x2000;
+    Wr32(entity,1);
+    Wr32(entity+0x20,entity+0x1800);
+    Wr8(entity+0x24,0x20);
+    Wr32(entity+0x28,0xC0);
+  }
+}
+} // namespace recomp
+
+int main() {
+  using namespace recomp;
+  using namespace recomp::gen;
+  using touch::world;
+  Process p{};
+  g_proc=&p;
+  if (!p.mem.Reserve() || !p.mem.Commit(0x10000,0x1900000,Prot::RW)) return 2;
+  Ctx c{};
+  c.esp=0x20000;
+  touch::overlayActive=true;
+  pool(0x018CB03C,0x31000,player,tags,3);
+  pool(0x01252CD0,0x32000,car,tags+16,1);
+  Wr32(0x011F8290,view);
+  Wr32(0x011F8280,view);
+  Wr16(0x011F8284,1);
+  Wr32(player+0x2C8,2);
+  Wr32(info+0x14,bits(30));
+  Wr32(behind+0x1834,bits(-2));
+  Wr32(front+0x1834,bits(8));
+  auto nearest = [&] {
+    Wr32(player+0x3A8,0);
+    world.nearest();
+    GtaivTouchAcquire(c,player,false);
+    return Rd32(player+0x3A8);
+  };
+  CHECK(nearest()==behind);
+  blocked=behind;
+  CHECK(nearest()==front);
+  denied=front;
+  CHECK(nearest()==0);
+  blocked=denied=0;
+  Wr32(behind+0xA84,2);
+  CHECK(nearest()==front);
+  Wr32(behind+0xA84,0);
+  Wr8(0x018CB4D5,1);
+  CHECK(nearest()==0);
+  Wr8(0x018CB4D5,0);
+  CHECK(nearest()==behind);
+  auto tap = [&](float x) {
+    world.tap({x,.5f},1.5f);
+    GtaivTouchScene(c,player,true);
+    return world.latch();
+  };
+  CHECK(!tap(.1f));
+  CHECK(tap(.7f));
+  world.nearest(); // rising LT must not replace an explicit tap
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==front);
+  CHECK(nearest()==behind);
+  CHECK(tap(.7f));
+  Wr8(tags+2,1); // same slot, different person
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==behind);
+  auto near = [&](float y) {
+    Wr32(car+0x1834,bits(y));
+    GtaivTouchScene(c,player,true);
+    return world.nearby().nearby;
+  };
+  CHECK(!near(6) && !near(4.7f) && near(4) && world.nearby().visible);
+  CHECK(near(4.9f) && !near(5.2f));
+  CHECK(near(-3) && !world.nearby().visible);
+  Wr32(car+0x1320,2);
+  CHECK(!near(3));
+  Wr32(car+0x1320,0);
+  driveable=false;
+  CHECK(!near(3));
+  CHECK(c.esp==0x20000);
+  g_proc=nullptr;
+  return errors!=0;
+}

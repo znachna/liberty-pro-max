@@ -120,7 +120,7 @@ struct PhoneDrag {
   }
 };
 
-inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save) {
+inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save, bool car = false) {
   if (a == Pause || a == More || expanded) return true;
   if (l == Phone) return a == Accept || a == Cancel || a == Close || a == Nav;
   if (l == Menu) return a == Nav;
@@ -128,7 +128,7 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (l == Vehicle)
     return a == Gas || a == Brake || a == SteerLeft || a == SteerRight || a == Handbrake || a == Use;
   if (save) return a == Use;
-  return a == Attack || a == Sprint || (a == Use && !aiming) || a == WeaponCycle ||
+  return a == Attack || a == Sprint || (a == Use && car && !aiming) || a == WeaponCycle ||
          (a == Aim && gun) || (aiming && gun && (a == Reload || a == Cover));
 }
 }  // namespace touch

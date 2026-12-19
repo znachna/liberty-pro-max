@@ -1,6 +1,7 @@
 #include "touch_controls.h"
 #include "touch_layout.h"
 #include "touch_navigation.h"
+#include "touch_world.h"
 #include <cstdio>
 
 using namespace touch;
@@ -49,6 +50,22 @@ int main() {
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
   CHECK(Visible(Foot,Aim,false,true,false,false));
   CHECK(Visible(Foot,Use,false,false,false,true));
+  CHECK(!Visible(Foot,Use,false,false,false,false));
+  CHECK(Visible(Foot,Use,false,true,false,false,true));
+  CHECK(!Visible(Foot,Use,false,true,true,false,true));
+  CHECK(Visible(Vehicle,Use,false,false,false,false));
+  CHECK(Steer(0,1,.05) > .39 && Steer(0,1,.05) < .41);
+  CHECK(Steer(.25,-1,.05)<0 && Steer(.25,0,.05)==0);
+  CHECK(Steer(-.9,-1,.05)==-1 && Steer(.9,1,.05)==1);
+  CHECK(!NearCar({}, {0,0,3},false));
+  const auto centerHit = BodyHit({.5,.52},{.5,.7},{.5,.35},1.5);
+  CHECK(centerHit>=0 && centerHit<1e-10f);
+  CHECK(BodyHit({.58,.52},{.5,.7},{.5,.35},1.5)<0);
+  world.tap({.1,.2},1.5);
+  const auto stale = world.takeTap();
+  world.clear();
+  world.resolve(*stale,45);
+  CHECK(!world.latch());
   CHECK(!Visible(Foot,Attack,false,false,false,true));
   MenuPointer pointer;
   MenuPointer::Event event{};
@@ -124,7 +141,7 @@ int main() {
     c.latched = true;
     CHECK(c.sample(4,Weapon::Gun,enabled,false,false).aim);
   }
-  for (auto [w,h] : {std::pair{1127.,710.}, {1014.,720.}, {1356.,970.}, {970.,670.}, {795.,361.}}) {
+  for (auto [w,h] : {std::pair{1158.,756.}, {1127.,710.}, {1014.,720.}, {1356.,970.}, {970.,670.}, {795.,361.}}) {
     for (auto l : {Foot,Vehicle,Menu,Phone}) {
       bool seen[Count] = {};
       for (auto b : Buttons(l)) {

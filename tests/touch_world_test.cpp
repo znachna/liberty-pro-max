@@ -21,12 +21,6 @@ uint64_t TouchWorldCall(Ctx& c, gaddr address, std::initializer_list<uint64_t> a
   const auto a=args.begin();
   switch (address) {
     case 0x008DDEB0: return info;
-    case 0x00847CC0: return view;
-    case 0x00B5C9E0:
-      if (std::bit_cast<float>(uint32_t(a[1]))<0) return 0;
-      Wr32(a[4],bits(.7f));
-      Wr32(a[5],bits(.5f-.1f*std::bit_cast<float>(uint32_t(a[2]))));
-      return 1;
     case 0x00B21050: return driveable;
     case 0x00998D90:
       CHECK(c.ecx==player+0xE7C);
@@ -68,8 +62,12 @@ int main() {
   pool(0x018CB03C,0x31000,player,tags,3);
   pool(0x01252CD0,0x32000,car,tags+16,1);
   Wr32(0x011F8290,view);
-  Wr32(0x011F8280,view);
-  Wr16(0x011F8284,1);
+  // Camera facing +Y. The combined matrix returns clip x=X, y=Z,
+  // w=Y. No guest projection stub or assumptions about output pixels.
+  Wr32(view+0x110,bits(1));
+  Wr32(view+0x12C,bits(1));
+  Wr32(view+0x134,bits(1));
+  Wr32(front+0x1830,bits(3.2f));
   Wr32(player+0x2C8,2);
   Wr32(info+0x14,bits(30));
   Wr32(behind+0x1834,bits(-2));
@@ -98,7 +96,10 @@ int main() {
     GtaivTouchScene(c,player,true);
     return world.latch();
   };
-  CHECK(!tap(.1f));
+  CHECK(!tap(.1f) && !tap(.5f)); // cannot tap through the camera
+  blocked=front;
+  CHECK(!tap(.7f));
+  blocked=0;
   CHECK(tap(.7f));
   world.nearest(); // rising LT must not replace an explicit tap
   GtaivTouchAcquire(c,player,false);
@@ -108,14 +109,33 @@ int main() {
   Wr8(tags+2,1); // same slot, different person
   GtaivTouchAcquire(c,player,false);
   CHECK(Rd32(player+0x3A8)==behind);
+  // Switch directly between two on-screen characters under an existing lock.
+  Wr32(behind+0x1830,bits(-1.2f));
+  Wr32(behind+0x1834,bits(3));
+  CHECK(tap(.7f));
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==front);
+  CHECK(tap(.3f));
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==behind);
+  Wr32(front+0x1838,bits(3.2f));
+  CHECK(!tap(.7f));
+  world.tap({.7f,.3f},1.5f);
+  GtaivTouchScene(c,player,true);
+  CHECK(world.latch());
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==front);
   auto near = [&](float y) {
     Wr32(car+0x1834,bits(y));
     GtaivTouchScene(c,player,true);
     return world.nearby().nearby;
   };
-  CHECK(!near(6) && !near(4.7f) && near(4) && world.nearby().visible);
+  CHECK(!near(6) && !near(4.7f) && near(4) && world.nearby().direction.y==-1);
   CHECK(near(4.9f) && !near(5.2f));
-  CHECK(near(-3) && !world.nearby().visible);
+  CHECK(near(-3) && world.nearby().direction.y==1);
+  Wr32(car+0x1830,bits(3));
+  CHECK(near(0) && world.nearby().direction.x==1);
+  Wr32(car+0x1830,0);
   Wr32(car+0x1320,2);
   CHECK(!near(3));
   Wr32(car+0x1320,0);

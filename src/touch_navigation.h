@@ -126,9 +126,11 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (l == Menu) return a == Nav;
   if (a == Call) return true;
   if (l == Vehicle)
-    return a == Gas || a == Brake || a == SteerLeft || a == SteerRight || a == Handbrake || a == Use;
+    return a == Gas || a == Brake || a == SteerLeft || a == SteerRight || a == Handbrake ||
+           a == Use || a == Horn || a == LookBack || a == Camera ||
+           a == DriveByLeft || a == DriveByRight;
   if (save) return a == Use;
   return a == Attack || a == Sprint || (a == Use && car && !aiming) || a == WeaponCycle ||
-         (a == Aim && gun) || (aiming && gun && (a == Reload || a == Cover));
+         (a == Aim && gun) || (aiming && gun && a == Cover);
 }
 }  // namespace touch

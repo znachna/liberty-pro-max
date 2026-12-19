@@ -42,7 +42,7 @@ int PadButton(Action action) {
     case Reload: case Cancel: return B;
     case Jump: return X;
     case Use: return Y;
-    case Pickup: case Prev: case DriveBy: return LB;
+    case Pickup: case Prev: case DriveBy: case DriveByLeft: case DriveByRight: return LB;
     case Cover: case Next: case Handbrake: return RB;
     case Crouch: case Horn: return LS;
     case LookBack: return RS;
@@ -110,7 +110,26 @@ bool Arrow(Action a) {
 }
 bool Primary(Action a) {
   return a == Sprint || a == Attack || a == WeaponCycle || a == SteerLeft || a == SteerRight ||
-         a == Gas || a == Brake || a == Handbrake;
+         a == Gas || a == Brake || a == Handbrake || a == DriveByLeft || a == DriveByRight ||
+         a == LookBack || a == Use || a == Horn || a == Camera;
+}
+// Draw the pedals locally so the two shapes remain distinct on all OS versions.
+UIImage* Pedal(CGFloat d, bool gas) {
+  UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d,d)];
+  return [renderer imageWithActions:^(UIGraphicsImageRendererContext* ctx) {
+    CGContextRef cg = ctx.CGContext;
+    const CGFloat w = d*(gas ? .55 : .96), h = d*(gas ? .94 : .55);
+    const CGRect rect = CGRectMake((d-w)/2,(d-h)/2,w,h);
+    UIBezierPath* plate = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:.1*d];
+    [UIColor.whiteColor setFill];
+    [plate fill];
+    CGContextSetBlendMode(cg,kCGBlendModeClear);
+    const int nx = gas ? 2 : 4, ny = gas ? 4 : 2;
+    for (int y=1;y<=ny;++y) for (int x=1;x<=nx;++x) {
+      const CGFloat cx=rect.origin.x+w*x/(nx+1), cy=rect.origin.y+h*y/(ny+1);
+      CGContextFillEllipseInRect(cg,CGRectMake(cx-.049*d,cy-.049*d,.098*d,.098*d));
+    }
+  }];
 }
 void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingNow, bool compact = false) {
   const bool ru = Russian();
@@ -152,7 +171,9 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
     v.backgroundColor = [UIColor colorWithWhite:0 alpha:.15];
   }
   for (UIView* child in v.subviews) [child removeFromSuperview];
-  UIImage* glyph = [UIImage systemImageNamed:icon];
+  UIImage* glyph = b.action==Gas || b.action==Brake ? Pedal(d,b.action==Gas) : [UIImage systemImageNamed:icon];
+  if (!glyph && b.action==Use) glyph = [UIImage systemImageNamed:@"rectangle.portrait.and.arrow.right"];
+  if (!glyph && b.action==Horn) glyph = [UIImage systemImageNamed:@"speaker.wave.2.fill"];
   const bool large = Arrow(b.action) || b.action == Pause || b.action == More ||
       (compact && !saving && b.action != Accept && b.action != Cancel && b.action != Close);
   if (glyph) {
@@ -206,7 +227,7 @@ CGPoint Clamp(CGPoint p, CGRect area, CGFloat r) {
 }
 UIView* Disc(UIView* host, const Button& b, Layout mode, NSDictionary* positions) {
   CGRect area = Usable(host);
-  const auto [x,y,r] = Place(b,area.size.width,area.size.height);
+  const auto [x,y,r] = Place(mode,b,area.size.width,area.size.height);
   UIView* v = [[UIView alloc] initWithFrame:CGRectMake(0,0,2*r,2*r)];
   v.userInteractionEnabled = NO;
   v.isAccessibilityElement = YES;
@@ -247,7 +268,6 @@ struct Track {
   PhoneKeys _phoneKeys;
   RunGesture _run;
   CarHint _car;
-  CGPoint _actionHome;
   UIImageView* _carArrow;
   float _steering;
   Combat _combat;
@@ -264,8 +284,8 @@ struct Track {
     _enabled = OptionOn("GTAIV_AUTO_AIM",false) && !OptionOn("GTAIV_NET_LAN",false);
     _manual = _enabled && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false);
     _carArrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowtriangle.down.fill"]];
-    _carArrow.bounds = CGRectMake(0,0,22,17);
-    _carArrow.tintColor = UIColor.systemYellowColor;
+    _carArrow.bounds = CGRectMake(0,0,15,12);
+    _carArrow.tintColor = UIColor.whiteColor;
     _carArrow.userInteractionEnabled = NO;
     _carArrow.layer.shadowColor = UIColor.blackColor.CGColor;
     _carArrow.layer.shadowOpacity = 1;
@@ -324,7 +344,7 @@ struct Track {
     Button shown = b;
     if (_layout == Foot && b.action == Attack && _weapon == Weapon::Melee) shown.symbol = "figure.boxing";
     if (b.action == More && _expanded) shown.symbol = "xmark";
-    if (b.action == Use && _layout == Foot && !_save && _car.nearby) shown.symbol = "car.fill";
+    if (b.action == Use && _layout == Foot && !_save && _car.nearby) { shown.symbol = "car.side.fill"; shown.en = "Enter"; shown.ru = "Сесть"; }
     if (phone && b.action == Cancel && _onCall) {
       shown.en = "Hang up";
       shown.ru = "Отбой";
@@ -358,41 +378,22 @@ struct Track {
   for (const auto& b : Buttons(layout)) {
     UIView* v = Disc(self,b,layout,positions);
     _buttons[b.action] = v;
-    if (b.action == Use) _actionHome = v.center;
     [self insertSubview:v belowSubview:_ring];
   }
   [self refresh];
 }
 
-// Place the entry button by the projected car, avoiding the other discs.
-// With a car behind the camera, leave it at the player's chosen position.
+// Leave the action at thumb height. Only the rim marker turns with the camera.
 - (void)placeCar {
   _carArrow.hidden = YES;
-  if (_layout != Foot) return;
+  if (_layout != Foot || _expanded || _save || !_car.nearby) return;
   UIView* button = _buttons[Use];
-  button.center = _actionHome;
-  if (_expanded || button.hidden || _save || !_car.visible) return;
-  const CGFloat radius = button.bounds.size.width/2;
-  const CGPoint anchor = CGPointMake(_car.point.x*self.bounds.size.width, _car.point.y*self.bounds.size.height);
-  for (CGFloat offset : {0.,-1.1,1.1,-2.,2.}) {
-    const CGPoint proposed = CGPointMake(anchor.x+offset*radius,anchor.y-radius-39);
-    const CGPoint center = Clamp(proposed,_area,radius+3);
-    if (center.y > anchor.y-radius-12) continue;
-    bool overlap = false;
-    for (UIView* v : _buttons) {
-      if (!v || v==button || v.hidden) continue;
-      if (std::hypot(center.x-v.center.x,center.y-v.center.y) < radius+v.bounds.size.width/2+6)
-        overlap = true;
-    }
-    if (overlap) continue;
-    button.center = center;
-    const CGFloat dx = anchor.x-center.x, dy = anchor.y-center.y;
-    const CGFloat scale = (radius+10)/std::hypot(dx,dy);
-    _carArrow.center = CGPointMake(center.x+dx*scale,center.y+dy*scale);
-    _carArrow.transform = CGAffineTransformMakeRotation(-std::atan2(dx,dy));
-    _carArrow.hidden = NO;
-    break;
-  }
+  if (button.hidden || !_car.bearing) return;
+  const CGFloat r = button.bounds.size.width/2 + 6;
+  const CGFloat dx = _car.direction.x, dy = _car.direction.y;
+  _carArrow.center = CGPointMake(button.center.x+r*dx, button.center.y+r*dy);
+  _carArrow.transform = CGAffineTransformMakeRotation(-std::atan2(dx,dy));
+  _carArrow.hidden = NO;
 }
 
 - (Action)hit:(CGPoint)p {
@@ -499,7 +500,7 @@ struct Track {
       continue;
     }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
-    if (t.action == Count && std::hypot(dx,dy) > 11) t.swiped = true;
+    if (t.action == Count && std::hypot(dx,dy) > 16) t.swiped = true;
     if (t.action == Aim && _manual && _weapon == Weapon::Gun && !t.swiped &&
         std::abs(dx) > 30 && std::abs(dx) > std::abs(dy)) {
       _combat.latched = true;
@@ -539,9 +540,14 @@ struct Track {
       if (!_combat.latched) world.clear();
     }
     if (_layout==Foot && _enabled && _weapon==Weapon::Gun && t.action==Count &&
-        !t.swiped && now-t.began < .28 && std::hypot(end.x-t.start.x,end.y-t.start.y) <= 11) {
+        !t.swiped && now-t.began < .36 && std::hypot(end.x-t.start.x,end.y-t.start.y) <= 16) {
       const auto p = [self normalized:end];
       world.tap({float(p.x),float(p.y)},float(self.bounds.size.width/self.bounds.size.height));
+    }
+    if (t.action==WeaponCycle && _weapon==Weapon::Gun && now-t.began>=.38 &&
+        std::hypot(end.x-t.start.x,end.y-t.start.y)<20) {
+      _until[Reload] = now+.105;
+      continue;
     }
     if (t.action == WeaponCycle || t.action == Radio) {
       _until[end.x-t.start.x < -22 ? Left : Right] = now + .095;
@@ -617,13 +623,13 @@ struct Track {
     if (t.pointer || t.scroll || t.tapOnly) continue;
     const Action a = t.action;
     // Keep the image under a tapping finger still until a drag is clear.
-    if (a == Count && !t.swiped && _enabled && weapon == Weapon::Gun && now-t.began < .28) continue;
+    if (a == Count && !t.swiped && _enabled && weapon == Weapon::Gun && now-t.began < .36) continue;
     if (a != Count && a != WeaponCycle && a != Radio) down[a] = true;
     if (t.stick) {
       // Anchor where the finger landed, just like the original release.
       stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius);
       _knob.center = CGPointMake(t.start.x+stick.x*_radius,t.start.y+stick.y*_radius);
-    } else if (a == Count || a == Attack || a == Sprint || a == DriveBy || a == RawTrigger) {
+    } else if (a == Count || a == Attack || a == Sprint || a == DriveBy || a == DriveByLeft || a == DriveByRight || a == RawTrigger) {
       dx += t.at.x-t.last.x;
       dy += t.at.y-t.last.y;
     }
@@ -645,6 +651,12 @@ struct Track {
   touch::aiming = aimingGun;
   touch::running = mode == Foot && down[Sprint] && !_aiming && !down[RawTrigger] && !down[Attack] && !save;
   if (mode == Vehicle) {
+    // A short camera nudge towards the chosen side, then allow fine
+    // adjustment by dragging. Both buttons use the native drive-by input.
+    for (const auto& [key,t] : _tracks) {
+      if ((t.action==DriveByLeft || t.action==DriveByRight) && now-t.began<.22)
+        dx += (t.action==DriveByLeft ? -1 : 1)*dt*640.;
+    }
     const int direction = int(down[SteerRight])-int(down[SteerLeft]);
     _steering = Steer(_steering,direction,dt);
     if (direction || (stick.x == 0 && _steering)) stick.x = _steering;
@@ -717,7 +729,7 @@ struct Track {
     UIView* top = window.rootViewController.view;
     self.view = [[GtaivTouchView alloc] initWithFrame:top.bounds];
     [top addSubview:self.view];
-    std::fprintf(stderr,"touch: drive, nearest + tap targets %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
+    std::fprintf(stderr,"touch: compact driving + tap selection %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
         top.bounds.size.width,top.bounds.size.height,OptionOn("GTAIV_AUTO_AIM",false),
         OptionOn("GTAIV_AUTO_SWITCH_ON_KILL",false),OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false));
   }

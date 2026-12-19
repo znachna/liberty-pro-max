@@ -2,6 +2,7 @@
 #include "touch_layout.h"
 #include "touch_navigation.h"
 #include "touch_world.h"
+#include "touch_hud.h"
 #include <cstdio>
 
 using namespace touch;
@@ -9,6 +10,13 @@ static int errors;
 #define CHECK(expr) do { if (!(expr)) { ++errors; std::fprintf(stderr, "%d: %s\n", __LINE__, #expr); } } while (0)
 
 int main() {
+  std::string hud = "[HD]\r\nHUD_RADAR\t0.064,0.745\tkeep\r\nHUD_RADAR_BLIP_SIZE 0,0 1,1\n"
+                    "[CRT]\n  HUD_RADAR 0.089,0.720  keep\nHUD_HELP_MESSAGE 0.07,0.04 keep";
+  CHECK(PlaceHud(hud));
+  CHECK(hud=="[HD]\r\nHUD_RADAR\t0.022,0.059\tkeep\r\nHUD_RADAR_BLIP_SIZE 0,0 1,1\n"
+             "[CRT]\n  HUD_RADAR 0.022,0.059  keep\nHUD_HELP_MESSAGE 0.215,0.135 keep");
+  const auto once=hud;
+  CHECK(PlaceHud(hud) && hud==once);
   CHECK(Trigger(false) == -32768 && Trigger(true) == 32767);
   CHECK(StickRadius(756) == 73);
   CHECK(Move(0,0,73).x == 0);
@@ -44,7 +52,7 @@ int main() {
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
-    if (l == Vehicle) CHECK(count <= 9);
+    if (l == Vehicle) CHECK(count == 14);
     if (l == Phone) CHECK(count <= 6);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
@@ -53,7 +61,10 @@ int main() {
   CHECK(!Visible(Foot,Use,false,false,false,false));
   CHECK(Visible(Foot,Use,false,true,false,false,true));
   CHECK(!Visible(Foot,Use,false,true,true,false,true));
-  CHECK(Visible(Vehicle,Use,false,false,false,false));
+  CHECK(!Visible(Foot,Reload,false,true,true,false));
+  CHECK(Visible(Foot,Reload,true,true,true,false));
+  for (auto a : {Use, Camera, Horn, Gas, Brake, Handbrake, LookBack, DriveByLeft, DriveByRight})
+    CHECK(Visible(Vehicle,a,false,false,false,false));
   CHECK(Steer(0,1,.05) > .39 && Steer(0,1,.05) < .41);
   CHECK(Steer(.25,-1,.05)<0 && Steer(.25,0,.05)==0);
   CHECK(Steer(-.9,-1,.05)==-1 && Steer(.9,1,.05)==1);
@@ -145,14 +156,14 @@ int main() {
     for (auto l : {Foot,Vehicle,Menu,Phone}) {
       bool seen[Count] = {};
       for (auto b : Buttons(l)) {
-        auto p = Place(b,w,h);
+        auto p = Place(l,b,w,h);
         CHECK(p.radius >= 22 && p.x >= p.radius && p.y >= p.radius);
         CHECK(p.x+p.radius <= w && p.y+p.radius <= h);
         CHECK(!seen[b.action]);
         seen[b.action] = true;
         for (auto other : Buttons(l)) {
           if (other.action <= b.action) continue;
-          auto q = Place(other,w,h);
+          auto q = Place(l,other,w,h);
           if (std::hypot(p.x-q.x,p.y-q.y) < p.radius+q.radius) {
             std::fprintf(stderr,"overlap %.0fx%.0f: %s, %s\n",w,h,b.en,other.en);
             ++errors;

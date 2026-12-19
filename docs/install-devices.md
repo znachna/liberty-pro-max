@@ -67,6 +67,9 @@ Open **Game → Edit touch layout** in the launcher. Choose On foot, Drive,
 Menu or Phone, drag the buttons and tap Done. Reset restores the selected
 layout. Cancel discards the edits. Connecting a controller hides the overlay.
 
+- During touch play the mini-map and its rings sit at the upper left.
+  The game reads a separate HUD file generated from the current install
+  or mod, leaving the source unchanged. Pause, **…** and Phone sit beside it.
 - Drag on the left to move. The centre stays at the first touch. Hold
   **Run** to sprint. Double-tap **Run** to jump outside combat. The
   separate Jump button remains under **…**. Drag on the right or
@@ -74,9 +77,13 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
 - In a vehicle, slide between the left and right arrows to steer or use
   the left stick for fine turns. Slide between gas and brake on the right.
   Hold brake to reverse after stopping. The handbrake sits above the pedals.
+  The two buttons above steering fire and nudge the camera to that side.
+  Drag to adjust. Exit and Look back sit above the handbrake, with Horn
+  and Camera above them.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. A bed icon appears at a save prompt. A car button
-  appears near a usable vehicle and points to it when in view. The game
+  appears above Fire near a usable vehicle. Its white rim arrow points
+  towards the vehicle relative to the camera, including behind you. The game
   handles entry and chooses the door. **Pick up (LB)** handles other interactions.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
@@ -96,7 +103,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Tap a visible person to select them without firing. Drag to look around.
   Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.
-  Tap Weapon to cycle forward or swipe left to cycle back.
+  Tap Weapon to cycle forward or swipe left to cycle back. Hold Weapon for
+  0.38 seconds and release to reload a gun, or use Reload under **…**.
 - **Extras** contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot
   in single player with ordinary firearms. The game chooses eligible

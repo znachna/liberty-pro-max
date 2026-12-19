@@ -9,7 +9,7 @@
 namespace touch {
 struct WorldPoint { float x, y, z; };
 struct ScreenPoint { float x, y; };
-struct CarHint { bool nearby = false, visible = false; ScreenPoint point{}; };
+struct CarHint { bool nearby = false, bearing = false; ScreenPoint direction{}; };
 constexpr uint32_t noHandle = 0xffffffffu;
 
 inline float Distance2(WorldPoint a, WorldPoint b) {
@@ -29,7 +29,7 @@ inline float BodyHit(ScreenPoint p, ScreenPoint lower, ScreenPoint upper, float 
   const float len2=dx*dx+dy*dy;
   const float t=std::clamp((x*dx+y*dy)/std::max(.000001f,len2),0.f,1.f);
   const float d2=(x-t*dx)*(x-t*dx)+(y-t*dy)*(y-t*dy);
-  const float radius=std::clamp(.22f*std::sqrt(len2),.032f,.09f);
+  const float radius=std::clamp(.22f*std::sqrt(len2),.044f,.09f);
   return d2 <= radius*radius ? d2 : -1.f;
 }
 
@@ -49,6 +49,7 @@ class WorldInput {
     std::lock_guard lock(mutex);
     pending = Pick{point,aspect,++serial};
     ready = requested = noHandle;
+    fresh = false;
   }
   std::optional<Pick> takeTap() {
     std::lock_guard lock(mutex);

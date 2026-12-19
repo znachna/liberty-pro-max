@@ -93,6 +93,7 @@ class FallbackTests(unittest.TestCase):
     # Read with OptionOn but not switches of the table, with why.
     NOT_IN_TABLE = {
         'GTAIV_TOUCH': "the mobile launcher's Game section (kTouchKey)",
+        'GTAIV_TOUCH_CHECK': 'one-shot device projection diagnostic, no launcher control',
         'GTAIV_NET_LAN': "the Network tab's LAN option (kNetLanKey)",
         'GTAIV_FF_SHADERS': 'the extended shaders, unfinished: no launcher option',
         'GTAIV_TURN_LOG': 'a log of the turn indicators for development',

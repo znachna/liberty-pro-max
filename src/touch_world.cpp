@@ -5,6 +5,8 @@
 #include "hook_util.h"
 #include "runtime/runtime.h"
 #include <vector>
+#include <cstdio>
+#include "option.h"
 
 namespace recomp::gen {
 namespace {
@@ -37,17 +39,64 @@ void Walk(uint32_t address, Visitor visit) {
   }
 }
 
-// GET_GAME_VIEWPORT_ID (00B5CDA0) and GET_VIEWPORT_POSITION_OF_COORD
-// (00B5C9E0). Use guest scratch space below the live stack frame.
-bool Project(Ctx& c, WorldPoint p, ScreenPoint& out) {
+// 00414270 builds the clip matrix (+100) then applies a pixel viewport
+// (+240) to form +200. 00415410 returns pixels, even though the script
+// wrapper compares them with 1. Use clip space before the viewport. This
+// is independent of Metal render scale, UIKit points and the display DPI.
+struct Camera {
+  float m[4][4]{};
+  Camera() {
+    const auto view = Rd32(0x011F8290);
+    if (!view) return;
+    for (int i=0;i<4;++i)
+      for (int j=0;j<4;++j)
+        m[i][j] = hook::RdF32(view+0x10+0x100+i*16+j*4);
+  }
+  float component(WorldPoint p, int j) const {
+    return p.x*m[0][j]+p.y*m[1][j]+p.z*m[2][j]+m[3][j];
+  }
+  bool project(WorldPoint p, ScreenPoint& out) const {
+    const float w = component(p,3);
+    if (!(w>.03f)) return false;
+    out = {.5f+.5f*component(p,0)/w, .5f-.5f*component(p,1)/w};
+    return out.x>=0 && out.x<=1 && out.y>=0 && out.y<=1;
+  }
+  CarHint marker(WorldPoint player, WorldPoint car) const {
+    // Ground-plane bearing relative to the camera, including offscreen cars.
+    const float dx=car.x-player.x, dy=car.y-player.y;
+    const float length=std::hypot(dx,dy)*std::hypot(m[0][3],m[1][3]);
+    if (!(length>1e-5f)) return {true};
+    return {true,true,{(dx*m[1][3]-dy*m[0][3])/length,
+                       -(dx*m[0][3]+dy*m[1][3])/length}};
+  }
+};
+
+// Optional one-shot device check. Compare a visible point on the player
+// with the game's independent pixel transform. No target or pad writes.
+void CheckCamera(WorldPoint origin) {
+  static const bool enabled = OptionOn("GTAIV_TOUCH_CHECK",false);
+  static bool done = false;
+  if (!enabled || done) return;
   const auto view = Rd32(0x011F8290);
-  if (!view || !Rd32(0x011F8280) || !Rd16(0x011F8284)) return false;
-  const auto id = Rd32(view+0x53C);
-  if (uint32_t(CallGuest(c,0x00847CC0,{id})) != view) return false;
-  const uint32_t x = c.esp, y = x+4;
-  if (!uint8_t(CallGuest(c,0x00B5C9E0,{Bits(p.x),Bits(p.y),Bits(p.z),id,x,y}))) return false;
-  out = {hook::RdF32(x),hook::RdF32(y)};
-  return out.x>=0 && out.x<=1 && out.y>=0 && out.y<=1;
+  if (!view) return;
+  const uint32_t vp = view+0x10;
+  ScreenPoint point{};
+  const Camera camera;
+  if (!camera.project(origin,point)) return;
+  const float width = 2*hook::RdF32(vp+0x240);
+  const float height = -2*hook::RdF32(vp+0x254);
+  if (!(width>1 && height>1)) return;
+  const auto pixel = [origin,vp](int j) {
+    const auto m=vp+0x200+4*j;
+    return origin.x*hook::RdF32(m)+origin.y*hook::RdF32(m+16)+
+           origin.z*hook::RdF32(m+32)+hook::RdF32(m+48);
+  };
+  const float w=pixel(3);
+  if (!(w>.03f)) return;
+  const float error=std::hypot(point.x*width-pixel(0)/w,point.y*height-pixel(1)/w);
+  std::fprintf(stderr,"touch: camera %.0fx%.0f player %.3f,%.3f pixel error %.3f\n",
+               width,height,point.x,point.y,error);
+  done=true;
 }
 
 CarHint FindCar(Ctx& c, WorldPoint origin) {
@@ -67,10 +116,7 @@ CarHint FindCar(Ctx& c, WorldPoint origin) {
   });
   previous = chosen.addr ? chosen.handle : noHandle;
   if (!chosen.addr) return {};
-  chosen.pos.z += .55f;
-  CarHint result{true};
-  result.visible = Project(c,chosen.pos,result.point);
-  return result;
+  return Camera{}.marker(origin,chosen.pos);
 }
 
 bool LiveOther(uint32_t player, uint32_t p) {
@@ -93,6 +139,7 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
   const float range = hook::RdF32(info+0x14);
   if (!(range>0 && range<=1000)) return 0;
   const WorldPoint origin = Position(player);
+  const std::optional<Camera> camera = tap ? std::make_optional<Camera>() : std::nullopt;
   std::vector<Candidate> list;
   Walk(pedPool,[&](const Entity& ped) {
     if (wanted!=noHandle && ped.handle!=wanted) return;
@@ -109,7 +156,7 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
         auto pos = ped.pos;
         pos.z += offset;
         ScreenPoint point;
-        if (!Project(c,pos,point)) continue;
+        if (!camera->project(pos,point)) continue;
         if (!found) top = point;
         bottom = point;
         found = true;
@@ -144,11 +191,14 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   }
   Ctx c = live;
   c.esp = (uint32_t(c.esp)-32u)&~15u;
-  touch::world.nearby(FindCar(c,Position(player)));
+  const auto origin=Position(player);
+  CheckCamera(origin);
+  touch::world.nearby(FindCar(c,origin));
   if (pick && canAim) {
     uint32_t handle = touch::noHandle;
     Choose(c,player,touch::noHandle,&*pick,&handle);
     touch::world.resolve(*pick,handle);
+    std::fprintf(stderr,"touch: tap %s\n",handle==touch::noHandle ? "miss" : "selected");
   }
 }
 
@@ -158,11 +208,15 @@ void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry) {
   Ctx c = live;
   c.esp = (uint32_t(c.esp)-32u)&~15u;
   const uint32_t target = Choose(c,player,handle,nullptr,nullptr);
+  if (handle!=touch::noHandle && !target)
+    std::fprintf(stderr,"touch: tapped target no longer eligible\n");
   if (!target || target==Rd32(player+0x3A8)) return;
   // The engine's own setter releases the old entity reference and
   // registers the new one (0099AAB9). Never write a raw target pointer.
   c.ecx = player+0x2B0;
   CallGuest(c,0x009CBE30,{target});
+  if (handle!=touch::noHandle)
+    std::fprintf(stderr,"touch: tap lock %s\n",Rd32(player+0x3A8)==target ? "applied" : "released");
   const auto info = Rd32(player+0x228);
   if (info && Rd32(player+0x3A8)==target) Wr8(info+0x475,1);
 }

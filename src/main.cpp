@@ -48,6 +48,12 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #define GTAIV_IOS 1
+#if !TARGET_OS_TV
+#include "touch_hud.h"
+#include <fstream>
+#include <mutex>
+#include <strings.h>
+#endif
 #endif
 
 // integrity.cpp: answers the messages the game sends LaunchGTAIV.exe.
@@ -105,10 +111,46 @@ bool GtaivRayLightVolumeConsumer(const std::vector<uint32_t>& tokens, recomp::gf
 bool GtaivRayOcclusionConsumer(const std::vector<uint32_t>& tokens, recomp::gfx::RayOcclusion* out);
 
 namespace {
+#if GTAIV_IOS && !TARGET_OS_TV
+// Resolve after user mods, as for the bloom menu. Use a separate file on
+// the emulated drive, never edit the install or the user's mod in place.
+std::string TouchHud(const std::string& path, const std::string& redirected) {
+  static thread_local bool resolving = false;
+  constexpr std::string_view suffix = "\\common\\data\\hud.dat";
+  if (resolving || path.size()<suffix.size() ||
+      strcasecmp(path.c_str()+path.size()-suffix.size(),suffix.data()) ||
+      !OptionOn("GTAIV_TOUCH",true)) return {};
+  static std::mutex mutex;
+  std::lock_guard lock(mutex);
+  static std::string cached;
+  if (!cached.empty()) return cached;
+  resolving = true;
+  const auto source = recomp::HostPath(redirected.empty() ? path : redirected);
+  resolving = false;
+  std::ifstream in(source,std::ios::binary);
+  if (!in) return {};
+  std::string data((std::istreambuf_iterator<char>(in)),{});
+  if (!touch::PlaceHud(data)) return {};
+  auto dir = std::filesystem::path(recomp::DataDir()) / "drive_c" / ".lpm-touch";
+  std::error_code ec;
+  std::filesystem::create_directories(dir,ec);
+  if (ec) return {};
+  std::ofstream out(dir/"hud.dat",std::ios::binary);
+  out << data;
+  out.close();
+  if (!out) return {};
+  std::fprintf(stderr,"touch: upper-left radar HUD loaded\n");
+  return cached = "C:\\.lpm-touch\\hud.dat";
+}
+#endif
+
 std::string ReadOverride(const std::string& guest_path) {
   std::string r = recomp::gen::ChineseRedirect(guest_path);
   if (r.empty()) r = GtaivModsRedirect(guest_path);
   if (r.empty()) r = recomp::gen::UpdateFolderRedirect(guest_path);
+#if GTAIV_IOS && !TARGET_OS_TV
+  if (auto hud = TouchHud(guest_path,r); !hud.empty()) return hud;
+#endif
   if (auto menu = recomp::gen::BloomMenuRedirect(guest_path, r); !menu.empty()) return menu;
   return r;
 }

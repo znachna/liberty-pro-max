@@ -92,6 +92,7 @@
 #include "runtime/runtime.h"
 #include "script_natives.h"
 #include "water_surface.h"
+#include "touch_controls.h"
 
 namespace recomp::gen {
 
@@ -655,8 +656,11 @@ bool HideCursorOnPad() {
 }  // namespace
 void hook_004869E1(Ctx& c) {  // cmp byte [eax+328D], 0; jne: draw
   const uint8_t b = Rd8(c.eax + 0x328D);
-  g_pad_menu = HideCursorOnPad() && b == 0;
-  CmpFlags<1>(c, b, 0);
+  // Touch taps use the mouse hit tests. Hide only its drawing, including
+  // the first frame before the virtual controller has supplied input.
+  const bool touchMenu = touch::overlayActive.load();
+  g_pad_menu = touchMenu || (HideCursorOnPad() && b == 0);
+  CmpFlags<1>(c, touchMenu ? 0 : b, 0);
 }
 void hook_004869EA(Ctx& c) {  // cmp [010FBF24], 3; jne: draw
   CmpFlags<4>(c, g_pad_menu ? 3 : Rd32(0x010FBF24), 3);

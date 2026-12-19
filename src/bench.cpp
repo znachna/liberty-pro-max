@@ -193,6 +193,13 @@ void f_008A1860(Ctx& c) {
       menu |= (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
       if (phone && !menu) call = (Native(c, base, IS_MOBILE_PHONE_CALL_ONGOING, {}) & 255) != 0;
     }
+    // Like the lock-on hooks, require a ped in the player's target slot.
+    // Without a lock, alternate punch (Y) could put the player in a car.
+    const uint32_t target = in_game && !menu && !in_vehicle && !phone &&
+        weapon == touch::Weapon::Melee ? Rd32(player_ped + 0x3A8) : 0;
+    const bool person = target && (Rd32(target + 0x28) & 0x3C0) == 0xC0;
+    const uint32_t state = person ? Rd32(target + 0xA84) : 0;
+    touch::meleeTarget = person && state != 1 && state != 2;
     c.eax = eax;
     c.ebx = ebx;
     c.esi = esi;

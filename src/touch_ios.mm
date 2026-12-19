@@ -135,20 +135,33 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
   v.accessibilityLabel = title;
   UIColor* white = UIColor.whiteColor;
   const CGFloat d = v.bounds.size.width;
-  v.layer.cornerRadius = d / 2;
+  const bool primary = compact && (b.action == Sprint || b.action == Attack || b.action == WeaponCycle);
+  v.layer.cornerRadius = compact && b.action == WeaponCycle ? d * .18 : d / 2;
   v.layer.borderWidth = saving ? 2.5 : 1.3;
   v.layer.borderColor = (saving ? UIColor.systemYellowColor : [white colorWithAlphaComponent:.85]).CGColor;
   v.backgroundColor = saving ? [UIColor colorWithRed:.43 green:.29 blue:0 alpha:.92] :
       [UIColor colorWithWhite:.035 alpha:.56];
+  if (primary) {
+    v.layer.borderWidth = d * .054;
+    v.layer.borderColor = UIColor.blackColor.CGColor;
+    v.backgroundColor = [UIColor colorWithWhite:0 alpha:.15];
+  }
   for (UIView* child in v.subviews) [child removeFromSuperview];
   UIImage* glyph = [UIImage systemImageNamed:icon];
   const bool large = Arrow(b.action) || b.action == Pause || b.action == More ||
-      (compact && !saving && b.action != Use && b.action != Accept && b.action != Cancel && b.action != Close);
+      (compact && !saving && b.action != Accept && b.action != Cancel && b.action != Close);
   if (glyph) {
     UIImageView* iv = [[UIImageView alloc] initWithImage:glyph];
     iv.tintColor = white;
     iv.contentMode = UIViewContentModeScaleAspectFit;
-    iv.frame = large ? CGRectInset(v.bounds, d * .25, d * .25) :
+    if (primary) {
+      iv.layer.shadowColor = UIColor.blackColor.CGColor;
+      iv.layer.shadowOffset = CGSizeZero;
+      iv.layer.shadowOpacity = 1;
+      iv.layer.shadowRadius = 2;
+    }
+    iv.frame = primary ? CGRectInset(v.bounds,d*.155,d*.155) :
+               large ? CGRectInset(v.bounds, d * .25, d * .25) :
                        CGRectMake(.25*d, .15*d, .5*d, .37*d);
     [v addSubview:iv];
   }
@@ -222,12 +235,12 @@ struct Track {
   double _until[Count];
   Layout _layout;
   Weapon _weapon;
-  bool _save, _enabled, _manual, _aiming, _showPhone, _kick, _phoneCall;
-  bool _expanded, _wasPhone, _onCall, _running;
+  bool _save, _enabled, _manual, _aiming, _showPhone, _phoneCall;
+  bool _expanded, _wasPhone, _onCall;
   double _openingUntil, _nextBack;
   unsigned _backs;
   PhoneKeys _phoneKeys;
-  UILabel* _phoneHelp;
+  RunGesture _run;
   Combat _combat;
   UIView *_ring, *_knob;
   CGRect _area;
@@ -241,24 +254,13 @@ struct Track {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _enabled = OptionOn("GTAIV_AUTO_AIM",false) && !OptionOn("GTAIV_NET_LAN",false);
     _manual = _enabled && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false);
-    _phoneHelp = [UILabel new];
-    _phoneHelp.userInteractionEnabled = NO;
-    _phoneHelp.textAlignment = NSTextAlignmentCenter;
-    _phoneHelp.textColor = UIColor.whiteColor;
-    _phoneHelp.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    _phoneHelp.backgroundColor = [UIColor colorWithWhite:0 alpha:.55];
-    _phoneHelp.layer.cornerRadius = 14;
-    _phoneHelp.clipsToBounds = YES;
-    _phoneHelp.hidden = YES;
-    [self addSubview:_phoneHelp];
     _ring = [UIView new];
     _knob = [UIView new];
     for (UIView* v in @[_ring, _knob]) {
       v.userInteractionEnabled = NO;
-      v.layer.borderColor = UIColor.whiteColor.CGColor;
-      v.layer.borderWidth = 2;
-      v.backgroundColor = v == _ring ? UIColor.blackColor : UIColor.whiteColor;
-      v.alpha = v == _ring ? .30 : .65;
+      v.layer.borderColor = UIColor.blackColor.CGColor;
+      v.backgroundColor = v == _ring ? UIColor.clearColor : UIColor.whiteColor;
+      v.alpha = v == _ring ? .83 : .98;
       v.hidden = YES;
       [self addSubview:v];
     }
@@ -275,7 +277,8 @@ struct Track {
   menuPointer.cancel();
   _phoneKeys = {};
   _backs = 0;
-  touch::running = _running = false;
+  touch::running = false;
+  _run = {};
   std::fill_n(_until, Count, 0.);
   _combat = {};
   touch::aiming = false;
@@ -308,12 +311,7 @@ struct Track {
     if (phone && b.action == Accept) v.backgroundColor = [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95];
     if (phone && b.action == Cancel) v.backgroundColor = [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95];
   }
-  _phoneHelp.hidden = !phone || _expanded || _onCall;
-  if (!_phoneHelp.hidden) {
-    _phoneHelp.text = Russian() ? @"Листай ↕   •   Тап — выбрать" : @"Swipe ↕ to scroll   •   Tap to select";
-    _phoneHelp.bounds = CGRectMake(0,0,260,30);
-    _phoneHelp.center = CGPointMake(CGRectGetMidX(_area),CGRectGetMaxY(_area)-_area.size.height*.215);
-  }
+
 }
 
 - (touch::Point)normalized:(CGPoint)p {
@@ -327,7 +325,9 @@ struct Track {
   std::fprintf(stderr, "touch: layout=%s\n", layout == Menu ? "menu" : layout == Vehicle ? "vehicle" :
                layout == Foot ? "foot" : _phoneCall ? "phone" : "navigation");
   _area = Usable(self);
-  _radius = std::min(125.,_area.size.height * .30);
+  _radius = StickRadius(self.bounds.size.height);
+  _ring.layer.borderWidth = _radius * .115;
+  _knob.layer.borderWidth = _radius * .06;
   for (int i=0; i<Count; ++i) {
     [_buttons[i] removeFromSuperview];
     _buttons[i] = nil;
@@ -391,14 +391,19 @@ struct Track {
       if (std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) continue;
       _ring.bounds = CGRectMake(0,0,2*_radius,2*_radius);
       _ring.layer.cornerRadius = _radius;
-      _knob.bounds = CGRectMake(0,0,_radius*.72,_radius*.72);
-      _knob.layer.cornerRadius = _radius*.36;
+      _knob.bounds = CGRectMake(0,0,_radius*.64,_radius*.64);
+      _knob.layer.cornerRadius = _radius*.32;
       _ring.center = _knob.center = t.at;
       _ring.hidden = _knob.hidden = NO;
     }
     if (t.action == Attack || (_layout == Foot && t.action == Reload && _weapon == Weapon::Melee)) {
-      _kick = t.action == Reload;
-      _combat.begin(now,_weapon,_enabled,_aiming);
+      _run = {};
+      _combat.begin(now,_weapon,_enabled,_aiming,t.action == Reload);
+    }
+    if (t.action == Sprint && _layout == Foot) {
+      if (std::any_of(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.action == Sprint;}))
+        continue;
+      if (_run.begin(now,!_aiming && !_save)) _until[Jump] = now + .105;
     }
     if (t.action == Call || t.action == Nav) {
       _showPhone = _layout != Phone;
@@ -468,6 +473,8 @@ struct Track {
       continue;
     }
     if (t.stick) _ring.hidden = _knob.hidden = YES;
+    if (t.action == Sprint)
+      _run.end(now,now-t.began,!_aiming && std::hypot(end.x-t.start.x,end.y-t.start.y)<22);
     if (t.action == Aim && !t.swiped && now-t.began < .29 &&
         std::hypot(end.x-t.start.x,end.y-t.start.y) < 22)
       _combat.latched = !_combat.latched;
@@ -507,6 +514,8 @@ struct Track {
     // A held punch must never become a gunshot or a thrown grenade.
     _combat = {};
     _until[Reload] = 0;
+    _until[Jump] = 0;
+    _run = {};
     for (auto it = _tracks.begin(); it != _tracks.end();) {
       const Action a = it->second.action;
       if (a == Attack || a == Reload || a == RawTrigger) it = _tracks.erase(it);
@@ -538,7 +547,7 @@ struct Track {
     if (a != Count && a != WeaponCycle && a != Radio) down[a] = true;
     if (t.stick) {
       // Anchor where the finger landed, just like the original release.
-      stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius,_running);
+      stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius);
       _knob.center = CGPointMake(t.start.x+stick.x*_radius,t.start.y+stick.y*_radius);
     } else if (a == Count || a == Attack || a == Sprint || a == DriveBy || a == RawTrigger) {
       dx += t.at.x-t.last.x;
@@ -547,18 +556,15 @@ struct Track {
     t.last = t.at;
   }
   const bool melee = weapon == Weapon::Melee;
-  const auto combat = _combat.sample(now,weapon,_enabled,down[Aim],down[Attack] || (melee && down[Reload]));
+  const auto combat = _combat.sample(now,weapon,_enabled,down[Aim],down[Attack] || (melee && down[Reload]),
+                                     touch::meleeTarget.load());
   if (_aiming != combat.aim) {
     _aiming = combat.aim;
     [self refresh];
   }
   if (!_aiming || weapon != Weapon::Gun) touch::switchTarget = 0;
   touch::aiming = _aiming && weapon == Weapon::Gun;
-  _running = mode == Foot && stick.run && !_aiming && !down[RawTrigger] && !down[Attack] && !save;
-  touch::running = _running;
-  if (_running) down[Sprint] = true;
-  _ring.layer.borderColor = (_running ? UIColor.systemMintColor : UIColor.whiteColor).CGColor;
-  _ring.layer.borderWidth = _running ? 4 : 2;
+  touch::running = mode == Foot && down[Sprint] && !_aiming && !down[RawTrigger] && !down[Attack] && !save;
   if (down[SteerLeft] != down[SteerRight]) stick.x = down[SteerLeft] ? -1 : 1;
   bool buttons[SDL_GAMEPAD_BUTTON_COUNT] = {};
   for (int i=0; i<Count; ++i) {
@@ -566,20 +572,27 @@ struct Track {
     const int button = PadButton(a);
     if (down[i] && button >= 0 && !(melee && a == Reload)) buttons[button] = true;
     if (!_buttons[i] || _buttons[i].hidden) continue;
-    const bool lit = down[i] || (a == Aim && _aiming) || (a == Attack && (combat.punch || combat.fire));
-    const CGFloat alpha = lit || (save && a == Use) ? 1. : (mode == Phone || _expanded ? .88 : .62);
+    const bool lit = down[i] || (a == Aim && _aiming) || (a == Attack && (combat.strike != Strike::None || combat.fire));
+    const bool primary = mode == Foot && !_expanded && (a == Attack || a == Sprint || a == WeaponCycle);
+    const CGFloat alpha = primary ? (lit ? 1. : .91) : lit || (save && a == Use) ? 1. : (mode == Phone || _expanded ? .88 : .62);
     UIView* v = _buttons[i];
     if (std::abs(v.alpha-alpha) > .001 || lit != !CGAffineTransformIsIdentity(v.transform)) {
       v.alpha = alpha;
       v.transform = lit ? CGAffineTransformMakeScale(1.06,1.06) : CGAffineTransformIdentity;
       v.backgroundColor = lit ? [UIColor colorWithRed:.05 green:.45 blue:.39 alpha:.94] :
+          primary ? [UIColor colorWithWhite:0 alpha:.15] :
           mode == Phone && _phoneCall && a == Accept ? [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95] :
           mode == Phone && _phoneCall && a == Cancel ? [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95] :
           save && a == Use ? [UIColor colorWithRed:.43 green:.29 blue:0 alpha:.92] :
                             [UIColor colorWithWhite:.035 alpha:.56];
     }
   }
-  if (combat.punch) buttons[_kick ? X : B] = true;
+  switch (combat.strike) {
+    case Strike::Punch: buttons[B] = true; break;
+    case Strike::Alternate: buttons[Y] = true; break;
+    case Strike::Kick: buttons[X] = true; break;
+    case Strike::None: break;
+  }
   const double ease = 1-std::exp(-dt*65);
   const double speed = _aiming ? 990. : 640.;
   _lookX += (std::clamp(dx/(dt*speed),-1.,1.)-_lookX)*ease;
@@ -600,6 +613,7 @@ struct Track {
 - (void)frame:(CADisplayLink*)link {
   if (!SDL_WasInit(SDL_INIT_VIDEO) || !SDL_WasInit(SDL_INIT_GAMEPAD)) return;
   if (RealPad()) {
+    touch::overlayActive = false;
     if (g_pad) {
       [self.view releaseAll];
       self.view.hidden = YES;
@@ -608,6 +622,7 @@ struct Track {
     return;
   }
   AttachPad();
+  touch::overlayActive = g_pad != nullptr;
   if (!g_pad) return;
   if (!self.view) {
     UIWindow* window = nil;
@@ -619,7 +634,7 @@ struct Track {
     UIView* top = window.rootViewController.view;
     self.view = [[GtaivTouchView alloc] initWithFrame:top.bounds];
     [top addSubview:self.view];
-    std::fprintf(stderr,"touch: compact + menu taps %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
+    std::fprintf(stderr,"touch: run + double-tap, hidden cursor %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
         top.bounds.size.width,top.bounds.size.height,OptionOn("GTAIV_AUTO_AIM",false),
         OptionOn("GTAIV_AUTO_SWITCH_ON_KILL",false),OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false));
   }
@@ -630,6 +645,7 @@ struct Track {
 
 void GtaivTouchStart() {
   if (!OptionOn("GTAIV_TOUCH",true)) return;
+  touch::overlayActive = true;
   static GtaivTouchDriver* driver = [GtaivTouchDriver new];
   CADisplayLink* link = [CADisplayLink displayLinkWithTarget:driver selector:@selector(frame:)];
   link.preferredFrameRateRange = CAFrameRateRangeMake(30,60,60);
@@ -683,7 +699,7 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
     [_bar.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor constant:-40]
   ]];
   UILabel* help = [UILabel new];
-  help.text = @"Drag to move • … shows extra buttons\nTap Aim to lock • Swipe Aim to switch\nSwipe the phone to scroll • Tap to select";
+  help.text = @"Drag to move • … shows extra buttons\nTap Aim to lock • Swipe Aim to switch\nHold Run to sprint • Double tap to jump";
   help.textAlignment = NSTextAlignmentCenter;
   help.textColor = UIColor.secondaryLabelColor;
   help.numberOfLines = 0;

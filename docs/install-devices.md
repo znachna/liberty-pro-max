@@ -67,21 +67,25 @@ Open **Game → Edit touch layout** in the launcher. Choose On foot, Drive,
 Menu or Phone, drag the buttons and tap Done. Reset restores the selected
 layout. Cancel discards the edits. Connecting a controller hides the overlay.
 
-- Drag on the left to move. The centre stays at the first touch. Push
-  past 70% of the radius to run and hold there. Drag on the right or
+- Drag on the left to move. The centre stays at the first touch. Hold
+  **Run** to sprint. Double-tap **Run** to jump outside combat. The
+  separate Jump button remains under **…**. Drag on the right or
   drag Fire while shooting to turn the camera. Use the two arrows to steer
   while driving, or drag the left stick for finer turns.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   at a bed or to enter a car. **Pick up (LB)** handles other interactions.
-  In the pause menu tap a row directly. The D-pad icon toggles the
+  Tap a pause menu row directly. The menu cursor stays hidden during touch
+  control. The D-pad icon toggles the
   gamepad controls for screens that require them.
 - Tap the phone icon. Swipe up on the right to move down a list, swipe
   down to go back up. Tap to confirm the highlighted item. Green selects
   or answers and red backs out or ends a call. The cross steps back
   through phone menus. The controller icon restores game controls.
   The D-pad icon shows all four keys for precise navigation or dialling.
-- With fists selected, tap **Punch** or **Kick** to target and strike.
-  Hold to repeat. **Aim** keeps a fighting stance and A dodges.
+- With fists selected, tap **Punch** for a single hit. A double tap adds
+  an alternate punch, and holding alternates punches and kicks. Both
+  follow-ups require a live target. **Run** acts as dodge in melee stance.
+  The extra controls include manual Kick and Aim.
 - With a gun, tap **Aim** to toggle aim or hold for temporary aim.
   Swipe on Aim to cycle targets. Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.

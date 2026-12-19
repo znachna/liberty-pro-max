@@ -9,13 +9,28 @@ static int errors;
 
 int main() {
   CHECK(Trigger(false) == -32768 && Trigger(true) == 32767);
-  CHECK(Move(0,0,125).x == 0);
-  CHECK(std::abs(Move(25,0,125).x - .2) < .0001);
-  CHECK(!Move(86,0,125).run && Move(88,0,125).run);
-  CHECK(Move(76,0,125,true).run && !Move(60,0,125,true).run);
-  CHECK(Move(360,0,125).x == 1 && Move(125,0,125).run);
-  CHECK(!Move(20,0,70).run);
-  CHECK(Move(150,0,70).x == 1 && Move(0,-80,70).run);
+  CHECK(StickRadius(756) == 73);
+  CHECK(Move(0,0,73).x == 0);
+  CHECK(std::abs(Move(36.5,0,73).x - .5) < .0001);
+  CHECK(std::abs(Move(365,0,73).x - 1) < .0001);
+  CHECK(Move(0,-80,73).y == -1);
+  RunGesture run;
+  CHECK(!run.begin(1,true));
+  run.end(1.09,.09,true);
+  CHECK(run.begin(1.28,true));
+  run.end(1.34,.06,true);
+  CHECK(!run.begin(1.44,true)); // no extra jump on the third tap
+  run.end(2,.56,true);
+  CHECK(!run.begin(2.09,true)); // long hold
+  run.end(2.12,.03,false);
+  CHECK(!run.begin(2.2,true));  // camera drag
+  run.end(2.29,.09,true);
+  CHECK(!run.begin(2.35,false)); // dodge in combat
+  run.end(2.42,.07,true);
+  CHECK(!run.begin(2.8,true));  // too late
+  CHECK(Visible(Foot,Sprint,false,false,false,false));
+  CHECK(!Visible(Foot,Jump,false,false,false,false));
+  CHECK(Visible(Foot,Jump,true,false,false,false));
   CHECK(Classify(0) == Weapon::Melee && Classify(5) == Weapon::Gun && Classify(8) == Weapon::Other);
   CHECK(!SavePrompt(u""));
   CHECK(SavePrompt(u"Press ~PAD_Y~ to save your game."));
@@ -72,17 +87,30 @@ int main() {
   for (bool enabled : {false,true}) {
     Combat c;
     c.begin(0,Weapon::Melee,enabled,false);
-    auto sample = [&](double t, bool held=false) {
-      return c.sample(t,Weapon::Melee,enabled,false,held);
+    auto sample = [&](double t, bool held=false, bool target=true) {
+      return c.sample(t,Weapon::Melee,enabled,false,held,target);
     };
-    CHECK(sample(.01).aim && !sample(.02).punch);
-    c.begin(.06,Weapon::Melee,enabled,false);
-    CHECK(sample(.10).punch && !sample(.13).fire);
-    CHECK(!sample(.30).aim && !sample(.31).punch);
-    c.begin(1,Weapon::Melee,enabled,false);
-    CHECK(sample(1.12,true).punch && !sample(1.31,true).punch);
-    CHECK(sample(1.51,true).punch && !sample(1.52,true).fire);
-    CHECK(!sample(1.58).aim);
+    CHECK(sample(.01).aim && sample(.02).strike == Strike::None);
+    CHECK(sample(.10).strike == Strike::Punch && !sample(.13).fire);
+    CHECK(!sample(.36).aim && sample(.37).strike == Strike::None);
+    c.begin(.4,Weapon::Melee,enabled,false);
+    c.begin(.56,Weapon::Melee,enabled,true);
+    CHECK(sample(.58).strike == Strike::Punch);
+    CHECK(sample(.72).strike == Strike::None);
+    CHECK(sample(.91).strike == Strike::Alternate);
+    CHECK(!sample(1.02).aim);
+    c.begin(1.1,Weapon::Melee,enabled,false);
+    CHECK(sample(1.22,true).strike == Strike::Punch);
+    CHECK(sample(1.35,true).strike == Strike::None);
+    CHECK(sample(1.62,true).strike == Strike::Kick);
+    CHECK(!sample(1.73).aim);
+    c.begin(1.75,Weapon::Melee,enabled,false,true);
+    CHECK(sample(1.85).strike == Strike::Kick);
+    Combat unlocked;
+    unlocked.begin(.1,Weapon::Melee,enabled,false);
+    unlocked.begin(.23,Weapon::Melee,enabled,true);
+    CHECK(unlocked.sample(.6,Weapon::Melee,enabled,false,false,false).strike == Strike::Punch);
+    CHECK(unlocked.sample(.61,Weapon::Melee,enabled,false,false,false).fire == false);
     c.begin(2,Weapon::Gun,enabled,false);
     const auto first = c.sample(2.01,Weapon::Gun,enabled,false,false);
     CHECK(first.aim == enabled && first.fire == !enabled);
@@ -90,7 +118,7 @@ int main() {
     CHECK(!c.sample(2.18,Weapon::Gun,enabled,false,false).aim);
     c.begin(3,Weapon::Other,enabled,false);
     auto other = c.sample(3.01,Weapon::Other,enabled,false,true);
-    CHECK(other.fire && !other.aim && !other.punch);
+    CHECK(other.fire && !other.aim && other.strike == Strike::None);
     c = {};
     CHECK(!c.sample(3.02,Weapon::Gun,enabled,false,true).fire);
     c.latched = true;

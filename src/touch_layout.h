@@ -25,18 +25,18 @@ constexpr Button navButton{Nav, 340, 1920, 64, "dpad.fill", "D-pad", "Кнопк
 constexpr Button moreButton{More, 340, 1920, 64, "ellipsis", "More", "Ещё", ""};
 constexpr Button fallback{Nav, 340, 1590, 64, "dpad.fill", "D-pad", "Кнопки", ""};
 constexpr Button foot[] = {
-    {Attack, 2480, 480, 135, "scope", "Fire", "Огонь", "RT"},
-    {Aim, 2180, 340, 115, "viewfinder", "Aim", "Прицел", "LT"},
-    {Sprint, 2540, 166, 115, "figure.run", "Run", "Бег", "A"},
-    {Jump, 2170, 645, 95, "figure.jumprope", "Jump", "Прыжок", "X"},
-    {Use, 2430, 825, 108, "hand.tap.fill", "Action", "Действие", "Y"},
+    {Attack, 2595, 588, 124, "scope", "Fire", "Огонь", "RT"},
+    {Aim, 2270, 588, 95, "viewfinder", "Aim", "Прицел", "LT"},
+    {Sprint, 2570, 250, 149, "figure.run", "Run", "Бег", "A"},
+    {Jump, 2320, 901, 88, "figure.jumprope", "Jump", "Прыжок", "X"},
+    {Use, 2210, 240, 90, "hand.tap.fill", "Action", "Действие", "Y"},
     {Pickup, 2120, 910, 86, "hand.raised.fill", "Pick up", "Взять", "LB"},
     {Cover, 2610, 1070, 85, "shield.fill", "Cover", "Укрытие", "RB"},
     {Reload, 1920, 527, 85, "arrow.clockwise", "Reload", "Зарядить", "B"},
     {Crouch, 1930, 185, 75, "figure.cooldown", "Crouch", "Присесть", "LS"},
-    {WeaponCycle, 2355, 1910, 80, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
+    {WeaponCycle, 2570, 1810, 109, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
     {RawTrigger, 1660, 170, 70, "circle.inset.filled", "Trigger", "Курок", "RT"},
-    pauseButton, phoneButton, moreButton, fallback};
+    pauseButton, {Call, 560, 1920, 66, "phone.fill", "Phone", "Телефон", "↑"}, moreButton, fallback};
 constexpr Button vehicle[] = {
     {Gas, 2495, 332, 150, "chevron.up.2", "Gas", "Газ", "RT"},
     {Brake, 2130, 243, 130, "chevron.down.2", "Brake", "Тормоз", "LT"},

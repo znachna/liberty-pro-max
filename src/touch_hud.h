@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <sstream>
 #include <locale>
 #include <iomanip>
@@ -6,13 +7,18 @@
 #include <string_view>
 
 namespace touch {
+constexpr float HelpY(bool radar) { return radar ? .300f : .135f; }
+inline bool OwnHelpY(float y) {
+  return std::abs(y-HelpY(false))<.0001f || std::abs(y-HelpY(true))<.0001f;
+}
+
 // Move the game's own radar, including its health and armour rings. Edit
 // position tokens only, preserving custom sizes, colours, CRLF and comments.
 inline bool PlaceHud(std::string& data) {
   struct Entry { std::string_view name, xy; };
   constexpr Entry positions[] = {
     {"HUD_RADAR","0.022,0.059"},
-    {"HUD_HELP_MESSAGE","0.215,0.135"},
+    {"HUD_HELP_MESSAGE","0.045,0.300"},
     {"HUD_PHONE_MESSAGE_ICON","0.064,0.030"},
     {"HUD_PHONE_MESSAGE_NUMBER","0.059,0.035"},
     {"HUD_PHONE_MESSAGE_BOX","0.027,0.028"},

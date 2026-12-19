@@ -224,6 +224,23 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
 }
 } // namespace
 
+// Same CPedWeapons slot lookup as 0099A918. The held model at +2DC
+// exists for regular guns too. It must never override the selected slot.
+touch::Equipment GtaivTouchEquipment(uint32_t player) {
+  if (!player) return {};
+  const auto slot=Rd32(player+0x2C8);
+  const auto type=[player](uint32_t i) { return Rd32(player+0x2B0+12*(i+5)); };
+  const auto kind=touch::Classify(slot,slot==9 ? type(slot) : 0);
+  // Keep the control during the short interval before the inventory
+  // catches up with drawing a new gun.
+  bool available=slot>=1 && slot<=8;
+  for (unsigned i=1;!available && i<=8;++i) {
+    const auto id=type(i);
+    available=id && id<0x3c && id!=touch::objectType;
+  }
+  return {kind,available};
+}
+
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   auto pick = touch::world.takeTap();
   if (!player || !touch::overlayActive.load()) {

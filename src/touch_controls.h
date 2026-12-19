@@ -45,9 +45,25 @@ constexpr uint32_t ModelHash(std::string_view name) {
 }
 enum class Weapon { Melee, Gun, Other, Thrown, Object };
 constexpr bool Throwable(Weapon w) { return w==Weapon::Thrown || w==Weapon::Object; }
-constexpr Weapon Classify(uint32_t slot) {
-  return slot < 2 ? Weapon::Melee : slot <= 5 ? Weapon::Gun : slot == 8 ? Weapon::Thrown : Weapon::Other;
+// The held model is shared by guns, melee weapons and pickups. Only
+// WEAPON_OBJECT (00B3F610) represents a throwable prop in SPECIAL.
+constexpr uint32_t objectType = 0x2e;
+constexpr Weapon Classify(uint32_t slot, uint32_t type=0) {
+  if (slot<2) return Weapon::Melee;
+  if (slot<=5) return Weapon::Gun;
+  if (slot==8) return Weapon::Thrown;
+  if (slot==9 && type==objectType) return Weapon::Object;
+  return Weapon::Other;
 }
+struct Equipment {
+  Weapon kind=Weapon::Other;
+  bool canSwitch=false;
+  bool tapAim(bool enabled=true) const { return enabled && kind==Weapon::Gun; }
+  uint32_t buttons(bool vehicle) const {
+    if (vehicle) return CarWeapons; // X also controls the headlights.
+    return canSwitch && kind!=Weapon::Object ? Weapons : 0;
+  }
+};
 
 constexpr int16_t Trigger(bool down) { return down ? 32767 : -32768; }
 

@@ -73,7 +73,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   and 8% more width, with the original row spacing.
   The game reads a separate HUD file generated from the current install
   or mod, leaving the source unchanged. The Pause button appears in play
-  when the radar is hidden, and the help box moves back to the left.
+  when the radar is hidden. Help stays left-aligned and moves up into
+  the vacated space.
   On the city map, drag to pan. Pinch or swipe vertically with two
   fingers to zoom. Tap inside the map to toggle a waypoint.
 - Drag on the left to move. The centre stays at the first touch. Hold
@@ -87,7 +88,7 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Drag to adjust. Exit and Look back sit above the handbrake, with Horn
   and Camera above them. Tap Weapon beside Camera to cycle the
   available vehicle weapons. Hold the same button for headlights.
-  When fewer than two vehicle weapons are detected, find it under **…**.
+  The button remains available while driving even with just one weapon.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. A bed icon appears at a save prompt. A car button
   appears above Fire near a usable vehicle. Its white rim arrow points

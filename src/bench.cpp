@@ -33,6 +33,7 @@
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 #include "touch_controls.h"
 #include "touch_navigation.h"
+#include "touch_hud.h"
 #include "option.h"
 void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon weapon, bool save,
                        bool phone, bool call);
@@ -41,6 +42,7 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon w
 namespace recomp::gen {
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+touch::Equipment GtaivTouchEquipment(uint32_t player);
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
 #endif
 
@@ -95,35 +97,43 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 }
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
-// DISPLAY_RADAR (00B55BF0), HUD suppression in 00D49909, and the
-// same user option and script conditions as 004A5C20.
-bool TouchRadar() {
-  return Rd8(0x011FD1EF) && Rd32(0x010FC10C) && Rd32(0x0112EAC0)!=1 &&
-         Rd32(0x011402D4)==0xffffffffu && Rd32(0x00F30468)!=0x12 &&
-         !Rd8(0x0120BF79) && !Rd8(0x011F86D0);
+// 0089E3B0 stores the HUD count immediately after the pointer table.
+uint32_t HudItem(uint32_t id) {
+  const auto index=Rd32(id);
+  if (index >= 68 || index >= Rd32(0x011F8830)) return 0;
+  return Rd32(0x011F8720+4*index);
 }
+
+bool TouchRadar() {
+  // 004A5C20 controls the phone indicators. Also check HUD_RADAR's own
+  // alpha (008726A4), including when scripts fade out the radar.
+  const auto radar=HudItem(0x011F8918);
+  return radar && Rd8(radar+0x58) && Rd8(0x011FD1EF) && Rd32(0x010FC10C) &&
+         Rd32(0x0112EAC0)!=1 && Rd32(0x011402D4)==0xffffffffu &&
+         Rd32(0x00F30468)!=0x12 && !Rd8(0x0120BF79) && !Rd8(0x011F86D0);
+}
+
 void TouchHelp(bool radar) {
-  // 0089F8A1 registers HUD_HELP_MESSAGE. 008AC94D reads this record.
-  // Only move our own HUD layout, preserving custom positions.
-  const uint32_t index=Rd32(0x011F896C);
-  if (index>=256) return;
-  const auto item=Rd32(0x011F8720+4*index);
+  // Always left-aligned in hud.dat. Only change height to clear the radar.
+  const auto item=HudItem(0x011F896C);
   if (!item) return;
-  const auto x=Rd32(item+0x18);
-  if (x==Bits(.215f) || x==Bits(.055f)) Wr32(item+0x18,Bits(radar ? .215f : .055f));
+  const float y=Float(Rd32(item+0x1c));
+  const auto next=touch::HelpY(radar);
+  if (touch::OwnHelpY(y) && y!=next) Wr32(item+0x1c,Bits(next));
   static const bool check=OptionOn("GTAIV_TOUCH_CHECK",false);
   static int previous=-1;
   if (check && previous!=int(radar)) {
     previous=int(radar);
-    std::fprintf(stderr,"touch: radar=%d helpX=%.4f index=%u\n",int(radar),Float(Rd32(item+0x18)),index);
+    std::fprintf(stderr,"touch: radar=%d help=(%.4f,%.4f)\n",int(radar),
+                 Float(Rd32(item+0x18)),Float(Rd32(item+0x1c)));
   }
 }
 
-uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle,bool carrying) {
+uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle) {
   // Recheck the short range queries at 5 Hz, not per displayed frame.
   static uint32_t next=0, oldPed=0, result=0;
   const uint32_t now=Rd32(0x010FCB6C), matrix=Rd32(ped+0x20);
-  if (carrying || !handle || !matrix) { oldPed=0; return 0; }
+  if (!handle || !matrix) { oldPed=0; return 0; }
   if (oldPed==ped && int32_t(next-now)>0 && next-now<=200) return result;
   next=now+200;
   oldPed=ped;
@@ -244,7 +254,8 @@ void f_008A1860(Ctx& c) {
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
     const bool in_game = player_ped != 0;
     uint32_t flags=0;
-    auto weapon = in_game ? touch::Classify(Rd32(player_ped + 0x2C8)) : touch::Weapon::Other;
+    const auto equipment=GtaivTouchEquipment(player_ped);
+    const auto weapon=equipment.kind;
     // PRINT_HELP passes this HUD object to 008ABA20, which copies the
     // current help text into its first 600 wide characters.
     const bool save = in_game && touch::SavePrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
@@ -272,20 +283,11 @@ void f_008A1860(Ctx& c) {
                    !uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
         if (controls) {
           flags|=touch::CanAct;
-          // 0099A918 indexes the inventory in 12-byte steps.
-          int driveWeapons=0;
-          for (unsigned slot=1;slot<=8;++slot) {
-            const auto type=Rd32(player_ped+0x2B0+12*(slot+5));
-            if (!type || type>=0x3c) continue;
-            flags|=touch::Weapons;
-            if (slot==2 || slot==4 || slot==8) ++driveWeapons;
-          }
-          if (driveWeapons>=2) flags|=touch::CarWeapons;
+          flags|=equipment.buttons(in_vehicle);
           if (!in_vehicle) {
-            const bool object=Rd32(player_ped+0x2DC)!=0; // IS_PED_HOLDING_AN_OBJECT
-            if (object) { weapon=touch::Weapon::Object; flags&=~touch::Weapons; }
-            flags|=NearbyActions(c,base,player_ped,handle,object);
-            if (!object && touch::PickupPrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668))))
+            flags|=NearbyActions(c,base,player_ped,handle);
+            if (weapon==touch::Weapon::Object) flags&=~(touch::CanPick|touch::Brick);
+            else if (touch::PickupPrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668))))
               flags|=touch::CanPick;
           }
         }
@@ -299,7 +301,7 @@ void f_008A1860(Ctx& c) {
       lastFlags=flags;
       std::fprintf(stderr,"touch: hud=%03x weapon=%d controls=%d vehicle=%d\n",flags,int(weapon),int(controls),int(in_vehicle));
     }
-    GtaivTouchScene(c,controls && !in_vehicle ? player_ped : 0,weapon == touch::Weapon::Gun);
+    GtaivTouchScene(c,controls && !in_vehicle ? player_ped : 0,equipment.tapAim());
     // Like the lock-on hooks, require a ped in the player's target slot.
     // Without a lock, alternate punch (Y) could put the player in a car.
     const uint32_t target = in_game && !menu && !in_vehicle && !phone &&

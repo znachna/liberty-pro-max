@@ -14,7 +14,7 @@ int main() {
                     "[CRT]\n  HUD_RADAR 0.089,0.720  keep\nHUD_HELP_MESSAGE 0.07,0.04 keep";
   CHECK(PlaceHud(hud));
   CHECK(hud=="[HD]\r\nHUD_RADAR\t0.022,0.059\tkeep\r\nHUD_RADAR_BLIP_SIZE 0,0 1,1\n"
-             "[CRT]\n  HUD_RADAR 0.022,0.059  keep\nHUD_HELP_MESSAGE 0.215,0.135 keep");
+             "[CRT]\n  HUD_RADAR 0.022,0.059  keep\nHUD_HELP_MESSAGE 0.045,0.300 keep");
   const auto once=hud;
   CHECK(PlaceHud(hud) && hud==once);
   std::string menu="MID_middle_text_size 0.25 0.50\r\nMID_slider_bar_size 0.5 0.2\n"
@@ -22,6 +22,8 @@ int main() {
   CHECK(LargerMenu(menu));
   CHECK(menu=="MID_middle_text_size 0.27000 0.58000\r\nMID_slider_bar_size 0.5 0.2\n"
               "SAV_TEXT_SIZE 0.27000 0.58000 # keep\nHLP_help_text_size invalid");
+  CHECK(HelpY(false)==.135f && HelpY(true)==.300f);
+  CHECK(OwnHelpY(.13500002f) && OwnHelpY(.3f) && !OwnHelpY(.45f));
   CHECK(loading.load() && HideControls(true,false,true) && HideControls(false,false,false));
   CHECK(HideControls(true,true,false) && HideControls(true,true,true));
   CHECK(!HideControls(false,false,true) && !HideControls(false,true,false));
@@ -52,6 +54,23 @@ int main() {
   CHECK(!Visible(Foot,Jump,false,false,false,false));
   CHECK(Visible(Foot,Jump,true,false,false,false));
   CHECK(Classify(0) == Weapon::Melee && Classify(5) == Weapon::Gun && Classify(8) == Weapon::Thrown);
+  // An equipped model is normal for all firearms. Neither a populated
+  // slot nor a stale object type during switching should produce Throw.
+  for (unsigned slot=1;slot<=7;++slot) {
+    for (unsigned type : {0u,7u,14u,objectType}) {
+      const auto kind=Classify(slot,type);
+      CHECK(!Throwable(kind));
+      if (slot>=2 && slot<=5) CHECK(kind==Weapon::Gun);
+      CHECK(Visible(Foot,WeaponCycle,false,true,false,false,false,
+                    CanAct|Equipment{kind,true}.buttons(false)));
+    }
+  }
+  CHECK(Classify(9,objectType)==Weapon::Object && !Throwable(Classify(9,0)));
+  CHECK(!Throwable(Classify(0,objectType)) && Throwable(Classify(8,4)));
+  CHECK((!Equipment{Weapon::Object,true}.buttons(false)));
+  CHECK(Visible(Foot,WeaponCycle,false,false,false,false,false,CanAct|Equipment{Weapon::Melee,true}.buttons(false)));
+  CHECK(Visible(Vehicle,VehicleWeapon,false,false,false,false,false,
+                CanAct|Equipment{}.buttons(true)));
   CHECK(PickupPrompt(u"Take ~INPUT_PICKUP~") && PickupPrompt(u"~PAD_LB~"));
   CHECK(!PickupPrompt(u"~PAD_Y~"));
   CHECK(ModelHash("CJ_PROC_BRICK")==ModelHash("cj_proc_brick"));
@@ -87,7 +106,14 @@ int main() {
   CHECK(Visible(Foot,Use,false,false,false,true));
   CHECK(!Visible(Foot,Use,false,false,false,false));
   CHECK(Visible(Foot,Use,false,true,false,false,true));
-  CHECK(!Visible(Foot,Use,false,true,true,false,true));
+  for (const auto kind : {Weapon::Melee,Weapon::Gun,Weapon::Other,Weapon::Thrown,Weapon::Object}) {
+    const auto flags=CanAct|CanCover|Equipment{kind,true}.buttons(false);
+    for (bool aim : {false,true}) {
+      CHECK(Visible(Foot,Use,false,kind!=Weapon::Melee,aim,false,true,flags));
+      CHECK(!Visible(Foot,Use,false,kind!=Weapon::Melee,aim,false,false,flags));
+      CHECK(Visible(Foot,Cover,false,kind!=Weapon::Melee,aim,false,true,flags));
+    }
+  }
   CHECK(!Visible(Foot,Reload,false,true,true,false));
   CHECK(Visible(Foot,Reload,true,true,true,false));
   for (auto a : {Use, Camera, VehicleWeapon, Horn, Gas, Brake, Handbrake, LookBack, DriveByLeft, DriveByRight})

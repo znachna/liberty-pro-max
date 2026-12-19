@@ -267,7 +267,7 @@ struct Track {
   Weapon _weapon;
   bool _save, _enabled, _manual, _aiming, _showPhone, _phoneCall;
   bool _expanded, _wasPhone, _onCall;
-  double _openingUntil, _nextBack;
+  double _openingUntil, _nextBack, _enterAt;
   unsigned _backs;
   PhoneKeys _phoneKeys;
   MapZoom _zoom;
@@ -323,6 +323,7 @@ struct Track {
   menuPointer.cancel();
   world.clear();
   _steering = 0;
+  _enterAt = 0;
   _carArrow.hidden = YES;
   _phoneKeys = {};
   _backs = 0;
@@ -347,7 +348,6 @@ struct Track {
     v.hidden = !Visible(_layout,b.action,_expanded,_weapon != Weapon::Melee,_aiming,_save,_car.nearby,_hud);
     if (b.action==Dial && (!phone || _onCall)) v.hidden=YES;
     if (phone && (b.action==More || (_onCall && Arrow(b.action)))) v.hidden=YES;
-    if (b.action==Use && _weapon==Weapon::Object && !_expanded) v.hidden=YES;
     if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
     if (phone && _onCall && (b.action == Accept || b.action == Close)) v.hidden = YES;
     if (v.hidden) continue;
@@ -511,6 +511,20 @@ struct Track {
       [self show:_showPhone ? Phone : game.layout];
       if (_phoneCall && !game.phone) _phoneKeys.push(Up);
       return;
+    }
+    if (t.action==Use && _layout==Foot && _car.nearby && !_save && _aiming) {
+      // Y can be an alternate strike while locked on. Release the aim
+      // input before issuing a single, separate vehicle entry press.
+      world.clear();
+      _combat={};
+      _run={};
+      std::erase_if(_tracks,[](const auto& e) {
+        const auto a=e.second.action;
+        return a==Aim || a==Attack || a==Reload || a==RawTrigger;
+      });
+      _until[RawTrigger]=_until[Reload]=_until[Use]=0;
+      _enterAt=now+.10;
+      continue;
     }
     if (_save && t.action == Use) {
       _showPhone = true;
@@ -686,6 +700,11 @@ struct Track {
   }
   const double dt = std::clamp(now-_lastTick,1./240,1./20);
   _lastTick = now;
+  if (_enterAt && now>=_enterAt) {
+    if (mode==Foot && !save && _car.nearby && !_aiming && !_combat.latched &&
+        (_hud&CanAct) && now-_enterAt<.25) _until[Use]=now+.105;
+    _enterAt=0;
+  }
   bool down[Count] = {};
   for (int i=0; i<Count; ++i) down[i] = _until[i] > now;
   if (mode == Phone && _phoneCall) {

@@ -179,7 +179,7 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
            a == DriveByLeft || a == DriveByRight || (a == VehicleWeapon && (hud&CarWeapons));
   if (save) return a == Use;
   if (!(hud&CanAct)) return false;
-  return a==Attack || a==Sprint || (a==Use && car && !aiming) ||
+  return a==Attack || a==Sprint || (a==Use && car) ||
          (a==WeaponCycle && (hud&Weapons)) || (a==Pickup && (hud&CanPick)) ||
          (a==Aim && gun) || (a==Cover && (aiming || (hud&(CanCover|InCover))));
 }

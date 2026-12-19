@@ -2,11 +2,13 @@
 #include "runtime/runtime.h"
 #include "touch_controls.h"
 #include "touch_world.h"
+#include "touch_navigation.h"
 #include <bit>
 #include <cstdio>
 
 namespace recomp {
 namespace gen {
+touch::Equipment GtaivTouchEquipment(uint32_t);
 void GtaivTouchScene(const Ctx&, uint32_t, bool);
 void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
 }
@@ -73,7 +75,21 @@ int main() {
   Wr32(view+0x12C,bits(1));
   Wr32(view+0x134,bits(1));
   Wr32(front+0x1830,bits(3.2f));
-  Wr32(player+0x2C8,2);
+  // Use the same equipment reader as the live HUD, including a non-null
+  // model. A model alone used to hide switching and disable tap targeting.
+  Wr32(player+0x2DC,0x90000);
+  auto equip=[](unsigned slot,unsigned type) {
+    Wr32(player+0x2C8,slot);
+    Wr32(player+0x2B0+12*(slot+5),type);
+    if (type<0x3c) Wr32(info+type*0x110+0x14,bits(30));
+    return GtaivTouchEquipment(player);
+  };
+  CHECK(!equip(0,0).buttons(false));
+  CHECK(!equip(9,touch::objectType).tapAim());
+  CHECK(GtaivTouchEquipment(player).kind==touch::Weapon::Object);
+  CHECK(equip(8,4).kind==touch::Weapon::Thrown);
+  CHECK(equip(0,0).buttons(false)&touch::Weapons);
+  CHECK(equip(2,7).tapAim());
   Wr32(info+0x14,bits(30));
   Wr32(behind+0x1834,bits(-2));
   Wr32(front+0x1834,bits(8));
@@ -113,7 +129,7 @@ int main() {
   CHECK(nearest()==behind);
   auto tap = [&](float x) {
     world.tap({x,.5f},1.5f);
-    GtaivTouchScene(c,player,true);
+    GtaivTouchScene(c,player,GtaivTouchEquipment(player).tapAim());
     return world.latch();
   };
   CHECK(!tap(.1f) && !tap(.5f)); // cannot tap through the camera
@@ -153,6 +169,24 @@ int main() {
   CHECK(tap(.3f));
   GtaivTouchAcquire(c,player,false);
   CHECK(Rd32(player+0x3A8)==behind);
+  for (auto [slot,id] : {std::pair{2u,7u},{3u,10u},{4u,12u},{5u,14u}}) {
+    auto eq=equip(slot,id);
+    CHECK(eq.tapAim() && !eq.tapAim(false) && !touch::Throwable(eq.kind));
+    CHECK(eq.buttons(false)&touch::Weapons);
+    touch::Combat combat;
+    combat.latched=tap(.7f);
+    CHECK(combat.sample(1,eq.kind,true,false,false).aim);
+    GtaivTouchAcquire(c,player,false);
+    CHECK(Rd32(player+0x3A8)==front);
+    CHECK(tap(.3f));
+    GtaivTouchAcquire(c,player,false);
+    CHECK(Rd32(player+0x3A8)==behind);
+    combat.begin(1.1,eq.kind,true,true);
+    CHECK(combat.sample(1.11,eq.kind,true,false,false).fire);
+    CHECK(!tap(.02f));
+    if (world.takeMiss()) combat.latched=false;
+    CHECK(!combat.sample(1.5,eq.kind,true,false,false).aim);
+  }
   Wr32(front+0x1838,bits(3.2f));
   CHECK(!tap(.7f));
   world.tap({.7f,.3f},1.5f);
@@ -166,6 +200,12 @@ int main() {
     return world.nearby().nearby;
   };
   CHECK(!near(6) && !near(4.7f) && near(4) && world.nearby().direction.y==-1);
+  for (auto [slot,id] : {std::pair{2u,7u},{5u,14u},{8u,4u},{9u,touch::objectType}}) {
+    const auto eq=equip(slot,id);
+    GtaivTouchScene(c,player,eq.tapAim());
+    CHECK(touch::Visible(touch::Foot,touch::Use,false,true,false,false,
+                         world.nearby().nearby,touch::CanAct|eq.buttons(false)));
+  }
   CHECK(near(4.9f) && !near(5.2f));
   CHECK(near(-3) && world.nearby().direction.y==1);
   Wr32(car+0x1830,bits(3));

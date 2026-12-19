@@ -117,6 +117,7 @@ int main() {
     return world.latch();
   };
   CHECK(!tap(.1f) && !tap(.5f)); // cannot tap through the camera
+  CHECK(world.takeMiss() && !world.takeMiss());
   blocked=front;
   const auto before=queries;
   CHECK(tap(.7f) && queries==before); // no combat calls in a render callback

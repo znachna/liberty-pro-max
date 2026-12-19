@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 
 namespace touch {
 // Only the UIKit overlay publishes touch intent. A physical pad can produce
@@ -19,9 +20,33 @@ inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};
 inline std::atomic<int> switchTarget{0};
 
-enum class Weapon { Melee, Gun, Other };
+// Only plain flags cross from the game thread to UIKit.
+enum HudFlag : uint32_t {
+  Radar=1, Messages=2, Weapons=4, CarWeapons=8, CanCover=16, CanPick=32,
+  CityMap=64, InCover=128, CanAct=256, Brick=512
+};
+inline std::atomic<uint32_t> hudFlags{0};
+inline bool PickupPrompt(const char16_t* text) {
+  size_t n=0;
+  while (n<600 && text[n]) ++n;
+  const std::u16string_view prompt(text,n);
+  return prompt.find(u"~INPUT_PICKUP~")!=prompt.npos || prompt.find(u"~PAD_LB~")!=prompt.npos;
+}
+constexpr uint32_t ModelHash(std::string_view name) {
+  uint32_t h=0;
+  for (char c:name) {
+    h+=uint8_t(c>='A' && c<='Z' ? c+32 : c);
+    h+=h<<10;
+    h^=h>>6;
+  }
+  h+=h<<3;
+  h^=h>>11;
+  return h+(h<<15);
+}
+enum class Weapon { Melee, Gun, Other, Thrown, Object };
+constexpr bool Throwable(Weapon w) { return w==Weapon::Thrown || w==Weapon::Object; }
 constexpr Weapon Classify(uint32_t slot) {
-  return slot < 2 ? Weapon::Melee : slot <= 5 ? Weapon::Gun : Weapon::Other;
+  return slot < 2 ? Weapon::Melee : slot <= 5 ? Weapon::Gun : slot == 8 ? Weapon::Thrown : Weapon::Other;
 }
 
 constexpr int16_t Trigger(bool down) { return down ? 32767 : -32768; }
@@ -56,6 +81,8 @@ enum class Strike { None, Punch, Alternate, Kick };
 struct Combat {
   bool latched = false, doubleTap = false, explicitKick = false;
   double started = -1, until = -1;
+  double fireAt = 0, releaseAim = -1;
+  bool firing = false;
   struct Output { bool aim, fire; Strike strike; };
 
   void begin(double now, Weapon weapon, bool autoAim, bool alreadyAiming, bool kick = false) {
@@ -67,10 +94,17 @@ struct Combat {
       return;
     }
     if (melee && doubleTap && now < until && !kick) return;
+    // A quick press must survive the transition into aim. Give a new
+    // tap a real trigger-up interval instead of merging semi-auto shots.
+    const bool retrigger = firing && now<until && !melee;
+    firing = false;
+    const bool prepare = Throwable(weapon) || (weapon==Weapon::Gun && autoAim);
+    fireAt = now + (prepare && !alreadyAiming ? (Throwable(weapon) ? .18 : .10) :
+                    retrigger ? .055 : 0.);
     started = now;
     explicitKick = melee && kick;
     doubleTap = false;
-    until = now + (melee ? .33 : weapon == Weapon::Gun && autoAim && !alreadyAiming ? .15 : .08);
+    until = melee ? now+.33 : fireAt+(Throwable(weapon) ? .17 : weapon==Weapon::Gun ? .145 : .10);
   }
   Output sample(double now, Weapon weapon, bool autoAim, bool aim, bool attack, bool target = false) {
     const bool melee = weapon == Weapon::Melee;
@@ -79,7 +113,9 @@ struct Combat {
     const double age = now - started;
     const bool active = started >= 0 && (attack || now < until);
     if (!active) started = -1;
-    const bool fire = active && !melee && (!assist || targeting || age >= .05);
+    const bool fire = active && !melee && now>=fireAt;
+    if (firing && !fire && Throwable(weapon)) releaseAim=now+.16;
+    firing=fire;
     // First engage LT, then pulse a strike. The second tap queues the
     // alternate punch without delaying the first one. Hold mixes in kicks.
     // Y enters cars and X jumps outside melee, so gate both on a live lock.
@@ -94,7 +130,7 @@ struct Combat {
         else if (target && (index & 1)) strike = Strike::Kick;
       }
     }
-    return {targeting || (active && (melee || assist)), fire, strike};
+    return {targeting || (active && (melee || assist || Throwable(weapon))) || now<releaseAim, fire, strike};
   }
 };
 

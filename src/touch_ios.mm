@@ -141,6 +141,9 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
   if (saving) {
     title = ru ? @"Сохранить" : @"Save";
     icon = @"bed.double.fill";
+  } else if (Throwable(weapon) && b.action==Attack) {
+    title=ru ? @"Бросить" : @"Throw";
+    icon=@"figure.throw";
   } else if (melee && b.action == Attack) {
     title = ru ? @"Удар" : @"Punch";
     icon = @"figure.boxing";
@@ -243,6 +246,7 @@ UIView* Disc(UIView* host, const Button& b, Layout mode, NSDictionary* positions
 
 struct Track {
   Action action = Count;
+  bool map = false, multi = false, dragging = false;
   bool radar = false, stick = false, swiped = false, pointer = false, scroll = false, tapOnly = false;
   PhoneDrag drag;
   CGPoint start{}, last{}, at{};
@@ -266,6 +270,8 @@ struct Track {
   double _openingUntil, _nextBack;
   unsigned _backs;
   PhoneKeys _phoneKeys;
+  MapZoom _zoom;
+  uint32_t _hud;
   RunGesture _run;
   CarHint _car;
   UIImageView* _carArrow;
@@ -313,6 +319,7 @@ struct Track {
 
 - (void)releaseAll {
   _tracks.clear();
+  _zoom = {};
   menuPointer.cancel();
   world.clear();
   _steering = 0;
@@ -337,19 +344,29 @@ struct Track {
   const bool phone = _layout == Phone && _phoneCall;
   for (const auto& b : Buttons(_layout)) {
     UIView* v = _buttons[b.action];
-    v.hidden = !Visible(_layout,b.action,_expanded,_weapon != Weapon::Melee,_aiming,_save,_car.nearby);
+    v.hidden = !Visible(_layout,b.action,_expanded,_weapon != Weapon::Melee,_aiming,_save,_car.nearby,_hud);
+    if (b.action==Dial && (!phone || _onCall)) v.hidden=YES;
+    if (phone && (b.action==More || (_onCall && Arrow(b.action)))) v.hidden=YES;
+    if (b.action==Use && _weapon==Weapon::Object && !_expanded) v.hidden=YES;
     if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
     if (phone && _onCall && (b.action == Accept || b.action == Close)) v.hidden = YES;
     if (v.hidden) continue;
     Button shown = b;
     if (_layout == Foot && b.action == Attack && _weapon == Weapon::Melee) shown.symbol = "figure.boxing";
+    if (b.action==Pickup && (_hud&Brick)) {
+      shown.en="Take brick"; shown.ru="Взять кирпич";
+    }
+    if (b.action==Cover && (_hud&InCover)) {
+      shown.en="Leave"; shown.ru="Выйти"; shown.symbol="rectangle.portrait.and.arrow.right";
+    }
     if (b.action == More && _expanded) shown.symbol = "xmark";
     if (b.action == Use && _layout == Foot && !_save && _car.nearby) { shown.symbol = "car.side.fill"; shown.en = "Enter"; shown.ru = "Сесть"; }
     if (phone && b.action == Cancel && _onCall) {
       shown.en = "Hang up";
       shown.ru = "Отбой";
     }
-    Decorate(v,shown,_weapon,_save,_aiming,!_expanded);
+    const bool label = b.action==Pickup || b.action==Dial || (b.action==Attack && Throwable(_weapon));
+    Decorate(v,shown,_weapon,_save,_aiming,!_expanded && !label);
     if (phone && b.action == Accept) v.backgroundColor = [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95];
     if (phone && b.action == Cancel) v.backgroundColor = [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95];
   }
@@ -416,7 +433,9 @@ struct Track {
     t.start = t.last = t.at = [finger locationInView:self];
     t.began = now;
     t.action = [self hit:t.at];
-    if (t.action == Count && RadarHit(_layout,t.at.x,t.at.y,self.bounds.size.width,self.bounds.size.height)) {
+    if (t.action==Count && (_layout==Foot || _layout==Vehicle) && (_hud&Messages) &&
+        MessageHit([self normalized:t.at])) t.action=Call;
+    if (t.action == Count && (_hud&Radar) && RadarHit(_layout==Phone ? Foot : _layout,t.at.x,t.at.y,self.bounds.size.width,self.bounds.size.height)) {
       t.radar = true;
       _tracks[(__bridge void*)finger] = t;
       continue;
@@ -427,11 +446,25 @@ struct Track {
       continue;
     }
     if (t.action == Count && _layout == Menu) {
-      if (std::any_of(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.pointer;})) continue;
-      t.pointer = true;
-      menuPointer.begin([self normalized:t.at]);
+      const auto point = [self normalized:t.at];
+      auto other=std::find_if(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.pointer;});
+      t.pointer=true;
+      t.map=(_hud&CityMap) && MapContent(point);
+      if (other!=_tracks.end()) {
+        auto& first=other->second;
+        if (!t.map || !first.map || first.multi) continue;
+        first.multi=t.multi=true;
+        menuPointer.cancel();
+        _zoom={};
+        _zoom.update(std::hypot(first.at.x-t.at.x,first.at.y-t.at.y),(first.at.y+t.at.y)/2);
+      } else if (!t.map) menuPointer.begin(point);
     }
     if (_layout == Phone && _phoneCall) {
+      if (t.action==Dial) {
+        _backs=0;
+        _phoneKeys.select(Up);
+        continue;
+      }
       if (t.action == Close) {
         _phoneKeys.select(Cancel);
         _backs = 5;
@@ -441,10 +474,11 @@ struct Track {
       if (t.action == Accept || t.action == Cancel || Arrow(t.action)) {
         _backs = 0;
         if (Arrow(t.action)) _phoneKeys.push(t.action);
+        else if (t.action==Accept && !_onCall) _phoneKeys.confirm();
         else _phoneKeys.select(t.action);
         continue;
       }
-      t.scroll = !_onCall && t.action == Count && t.at.x >= self.bounds.size.width * .50;
+      t.scroll = !_onCall && t.action == Count;
     }
     t.stick = !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
     if (t.stick && std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) {
@@ -499,7 +533,25 @@ struct Track {
     Track& t = it->second;
     CGPoint prev = t.at;
     t.at = [finger locationInView:self];
-    if (t.pointer) { menuPointer.move([self normalized:t.at]); continue; }
+    if (t.pointer) {
+      if (t.map && !(_hud&CityMap)) { menuPointer.cancel(); continue; }
+      if (t.multi) {
+        for (const auto& [key,f] : _tracks) {
+          if (&f==&t || !f.multi) continue;
+          CGPoint mid=CGPointMake((f.at.x+t.at.x)/2,(f.at.y+t.at.y)/2);
+          const int steps=_zoom.update(std::hypot(f.at.x-t.at.x,f.at.y-t.at.y),mid.y);
+          if (steps) menuPointer.zoom([self normalized:mid],steps);
+          break;
+        }
+      } else {
+        if (t.map && !t.dragging && std::hypot(t.at.x-t.start.x,t.at.y-t.start.y)>9) {
+          t.dragging=true;
+          menuPointer.begin([self normalized:t.start]);
+        }
+        if (!t.map || t.dragging) menuPointer.move([self normalized:t.at]);
+      }
+      continue;
+    }
     if (t.scroll) {
       t.drag.step(t.at.x-prev.x,t.at.y-prev.y,_phoneKeys);
       continue;
@@ -535,11 +587,17 @@ struct Track {
         _until[Pause] = now+.105;
       continue;
     }
-    if (t.pointer) { menuPointer.end([self normalized:end]); continue; }
+    if (t.pointer) {
+      if (t.multi) continue;
+      if (!t.map || t.dragging) menuPointer.end([self normalized:end]);
+      else if ((_hud&CityMap) && std::hypot(end.x-t.start.x,end.y-t.start.y)<=9)
+        menuPointer.mark([self normalized:end]);
+      continue;
+    }
     if (t.scroll) {
       if (_onCall) continue;
       if (!t.drag.moved && now-t.began < .4 && std::hypot(end.x-t.start.x,end.y-t.start.y)<14)
-        _phoneKeys.push(Accept);
+        _phoneKeys.confirm();
       continue;
     }
     if (t.stick) _ring.hidden = _knob.hidden = YES;
@@ -549,10 +607,12 @@ struct Track {
       _combat.latched = !_combat.latched;
       if (!_combat.latched) world.clear();
     }
-    if (_layout==Foot && _enabled && _weapon==Weapon::Gun && t.action==Count &&
-        !t.swiped && now-t.began < .36 && std::hypot(end.x-t.start.x,end.y-t.start.y) <= 16) {
-      const auto p = [self normalized:end];
-      world.tap({float(p.x),float(p.y)},float(self.bounds.size.width/self.bounds.size.height));
+    if (_layout==Foot && t.action==Count && !t.swiped && now-t.began<.36 &&
+        std::hypot(end.x-t.start.x,end.y-t.start.y)<=16) {
+      if (_enabled && _weapon==Weapon::Gun) {
+        const auto p=[self normalized:end];
+        world.tap({float(p.x),float(p.y)},float(self.bounds.size.width/self.bounds.size.height));
+      } else if (_combat.latched) _combat.latched=false;
     }
     if (t.action==WeaponCycle && _weapon==Weapon::Gun && now-t.began>=.38 &&
         std::hypot(end.x-t.start.x,end.y-t.start.y)<20) {
@@ -594,18 +654,25 @@ struct Track {
   const Weapon weapon = mode == Foot ? context.weapon : Weapon::Other;
   const bool save = mode == Foot && context.save;
   const auto car = mode == Foot ? world.nearby() : CarHint{};
-  const bool changed = _weapon != weapon || save != _save || car.nearby != _car.nearby;
+  const auto hud=touch::hudFlags.load();
+  if ((_hud^hud)&CityMap) {
+    menuPointer.cancel();
+    std::erase_if(_tracks,[](const auto& e){ return e.second.pointer; });
+  }
+  const bool changed = hud!=_hud || _weapon != weapon || save != _save || car.nearby != _car.nearby;
+  _hud=hud;
   _car = car;
   if (_weapon != weapon) {
     world.clear();
     // A held punch must never become a gunshot or a thrown grenade.
     _combat = {};
     _until[Reload] = 0;
+    if (weapon==Weapon::Object) _until[Pickup]=0;
     _until[Jump] = 0;
     _run = {};
     for (auto it = _tracks.begin(); it != _tracks.end();) {
       const Action a = it->second.action;
-      if (a == Attack || a == Reload || a == RawTrigger) it = _tracks.erase(it);
+      if (a == Attack || a == Reload || a == RawTrigger || (weapon==Weapon::Object && a==Pickup)) it = _tracks.erase(it);
       else ++it;
     }
   }
@@ -613,7 +680,10 @@ struct Track {
   _save = save;
   if (mode != _layout || !CGRectEqualToRect(Usable(self),_area)) [self show:mode];
   else if (changed || callChanged) [self refresh];
-  if (weapon == Weapon::Gun && _enabled && world.latch()) _combat.latched = true;
+  if (weapon==Weapon::Gun && _enabled) {
+    if (world.takeMiss()) { _combat.latched=false; world.clear(); }
+    else if (world.latch()) _combat.latched=true;
+  }
   const double dt = std::clamp(now-_lastTick,1./240,1./20);
   _lastTick = now;
   bool down[Count] = {};

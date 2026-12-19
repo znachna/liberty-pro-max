@@ -331,6 +331,8 @@ void hook_004063D2(Ctx& c) {
 namespace {
 bool MenuRightClick() {
   static const bool on = OptionOn("GTAIV_MENU_RIGHT_CLICK", true);
+  // Touch map taps use the native right click for a waypoint.
+  if (touch::overlayActive.load() && Rd32(0x010FBF24)==3) return false;
   return on;
 }
 bool g_right_click;

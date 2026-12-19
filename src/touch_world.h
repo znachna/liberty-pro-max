@@ -42,14 +42,14 @@ class WorldInput {
   uint64_t serial = 0;
   std::optional<Pick> pending;
   uint32_t ready = noHandle, requested = noHandle;
-  bool fresh = false;
+  bool fresh = false, missed = false;
   CarHint car{};
  public:
   void tap(ScreenPoint point, float aspect) {
     std::lock_guard lock(mutex);
     pending = Pick{point,aspect,++serial};
     ready = requested = noHandle;
-    fresh = false;
+    fresh = missed = false;
   }
   std::optional<Pick> takeTap() {
     std::lock_guard lock(mutex);
@@ -59,7 +59,16 @@ class WorldInput {
   }
   void resolve(Pick p, uint32_t handle) {
     std::lock_guard lock(mutex);
-    if (p.serial == serial) ready = handle;
+    if (p.serial == serial) {
+      ready = handle;
+      missed = (handle == noHandle);
+    }
+  }
+  bool takeMiss() {
+    std::lock_guard lock(mutex);
+    const bool result=missed;
+    missed=false;
+    return result;
   }
   bool latch() {
     std::lock_guard lock(mutex);
@@ -85,7 +94,7 @@ class WorldInput {
     std::lock_guard lock(mutex);
     ++serial;
     pending.reset();
-    fresh = false;
+    fresh = missed = false;
     requested = ready = noHandle;
   }
   void nearby(CarHint value) { std::lock_guard lock(mutex); car = value; }

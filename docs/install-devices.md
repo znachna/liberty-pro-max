@@ -72,7 +72,10 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   during loading. Menu rows, help and legend text have 16% taller letters
   and 8% more width, with the original row spacing.
   The game reads a separate HUD file generated from the current install
-  or mod, leaving the source unchanged. Pause, **…** and Phone sit beside it.
+  or mod, leaving the source unchanged. The Pause button appears in play
+  when the radar is hidden, and the help box moves back to the left.
+  On the city map, drag to pan. Pinch or swipe vertically with two
+  fingers to zoom. Tap inside the map to toggle a waypoint.
 - Drag on the left to move. The centre stays at the first touch. Hold
   **Run** to sprint. Double-tap **Run** to jump outside combat. The
   separate Jump button remains under **…**. Drag on the right or
@@ -84,19 +87,25 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Drag to adjust. Exit and Look back sit above the handbrake, with Horn
   and Camera above them. Tap Weapon beside Camera to cycle the
   available vehicle weapons. Hold the same button for headlights.
+  When fewer than two vehicle weapons are detected, find it under **…**.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. A bed icon appears at a save prompt. A car button
   appears above Fire near a usable vehicle. Its white rim arrow points
   towards the vehicle relative to the camera, including behind you. The game
-  handles entry and chooses the door. **Pick up (LB)** handles other interactions.
+  handles entry and chooses the door. **Pick up (LB)** also appears for
+  nearby bricks and pickup hints. Aim at the window and hold **Throw**,
+  drag to adjust, then release. A short tap gives a short throw input.
+  Grenades use the same gesture. The shield appears near potential cover,
+  while aiming or in cover. The game decides whether a surface is usable.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.
-- Tap the phone icon. Swipe up on the right to move down a list, swipe
+- Tap the phone icon or the message indicator. Swipe up to move down a list, swipe
   down to go back up. Tap to confirm the highlighted item. Green selects
   or answers and red backs out or ends a call. The cross steps back
   through phone menus. The controller icon restores game controls.
-  The D-pad icon shows all four keys for precise navigation or dialling.
+  From the phone home screen, tap **Dial** to send Up and open number
+  entry. Use the four arrows or swipes to highlight a digit and confirm it.
 - With fists selected, tap **Punch** for a single hit. A double tap adds
   an alternate punch, and holding alternates punches and kicks. Both
   follow-ups require a live target. **Run** acts as dodge in melee stance.
@@ -108,15 +117,17 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   or targeting the player, then the nearest eligible person in range,
   even outside the camera view. Automatic retries after a kill use the
   same threat ranking without treating the old crosshair as manual aim.
-  Tap a visible person to select them without firing. Drag to look around.
+  Tap a visible person to select them without firing. Tap empty space
+  to leave aim, or drag to look around.
   Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.
+  Weapon appears when the inventory has an alternative to fists.
   Tap Weapon to cycle forward or swipe left to cycle back. Hold Weapon for
   0.38 seconds and release to reload a gun, or use Reload under **…**.
 - **Extras** contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot
   in single player with ordinary firearms. The game chooses eligible
-  targets. Scoped, heavy and thrown weapons retain their usual handling.
+  targets. Scoped, heavy and thrown weapons do not use this aim assist.
 
 ## iPhone (experimental)
 

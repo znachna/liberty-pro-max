@@ -51,7 +51,23 @@ int main() {
   CHECK(Visible(Foot,Sprint,false,false,false,false));
   CHECK(!Visible(Foot,Jump,false,false,false,false));
   CHECK(Visible(Foot,Jump,true,false,false,false));
-  CHECK(Classify(0) == Weapon::Melee && Classify(5) == Weapon::Gun && Classify(8) == Weapon::Other);
+  CHECK(Classify(0) == Weapon::Melee && Classify(5) == Weapon::Gun && Classify(8) == Weapon::Thrown);
+  CHECK(PickupPrompt(u"Take ~INPUT_PICKUP~") && PickupPrompt(u"~PAD_LB~"));
+  CHECK(!PickupPrompt(u"~PAD_Y~"));
+  CHECK(ModelHash("CJ_PROC_BRICK")==ModelHash("cj_proc_brick"));
+  for (auto layout : {Vehicle,Foot,Phone}) {
+    CHECK(!Visible(layout,Pause,true,false,false,false,false,Radar));
+    CHECK(Visible(layout,Pause,false,false,false,false,false,0));
+  }
+  CHECK(!Visible(Foot,WeaponCycle,false,false,false,false,false,CanAct));
+  CHECK(!Visible(Vehicle,VehicleWeapon,false,false,false,false,false,Weapons|CanAct));
+  CHECK(Visible(Foot,Cover,false,false,false,false,false,CanCover|CanAct));
+  CHECK(Visible(Foot,Cover,false,false,false,false,false,InCover|CanAct));
+  CHECK(!Visible(Foot,Cover,false,false,false,false,false,CanAct));
+  CHECK(Visible(Foot,Pickup,false,false,false,false,false,CanPick|CanAct));
+  CHECK(!Visible(Foot,Pickup,false,false,false,false,false,CanPick));
+  CHECK(MessageHit({.1,.04}) && MessageHit({.04,.26}) && !MessageHit({.08,.16}));
+  CHECK(Visible(Phone,Dial,false,false,false,false));
   CHECK(!SavePrompt(u""));
   CHECK(SavePrompt(u"Press ~PAD_Y~ to save your game."));
   CHECK(!SavePrompt(u"Press ~PAD_Y~ to check the score."));
@@ -64,7 +80,7 @@ int main() {
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
     if (l == Vehicle) CHECK(count == 15);
-    if (l == Phone) CHECK(count <= 6);
+    if (l == Phone) CHECK(count == 11);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
   CHECK(Visible(Foot,Aim,false,true,false,false));
@@ -110,7 +126,30 @@ int main() {
   pointer.begin(p);
   pointer.cancel();
   CHECK(!pointer.poll(true,event));
+  CHECK(MapContent(p) && !MapContent({.5,.08}) && !MapContent({.6,.92}));
+  pointer.begin(p);
+  pointer.move({.6,.7});
+  pointer.move({.7,.8});
+  pointer.end({.7,.8});
+  CHECK(pointer.poll(true,event) && !event.down && !event.waypoint);
+  CHECK(pointer.poll(true,event) && event.down && event.point.x==p.x);
+  CHECK(pointer.poll(true,event) && event.down && event.point.x==.7);
+  CHECK(pointer.poll(true,event) && !event.down && !event.waypoint);
+  pointer.mark(p);
+  CHECK(pointer.poll(true,event) && !event.down && !event.waypoint);
+  CHECK(pointer.poll(true,event) && !event.down && event.waypoint);
+  CHECK(pointer.poll(true,event) && !event.down && !event.waypoint);
+  MapZoom zoom;
+  CHECK(zoom.update(90,220)==0 && zoom.update(116,220)==1);
+  CHECK(zoom.update(116,258)==-1 && zoom.update(64,258)==-2);
+  pointer.zoom(p,-1);
+  CHECK(pointer.poll(true,event) && !event.down && event.wheel==-1);
+  CHECK(pointer.poll(true,event) && !event.wheel && !event.waypoint);
   PhoneKeys phone;
+  phone.push(Right);
+  phone.confirm();
+  CHECK(phone.sample(0)==Right && phone.sample(.11)==Count && phone.sample(.2)==Accept);
+  phone={};
   PhoneDrag drag;
   drag.step(1,-60,phone);
   CHECK(drag.moved && phone.sample(1)==Down);
@@ -153,8 +192,20 @@ int main() {
     c.begin(2,Weapon::Gun,enabled,false);
     const auto first = c.sample(2.01,Weapon::Gun,enabled,false,false);
     CHECK(first.aim == enabled && first.fire == !enabled);
-    CHECK(c.sample(2.07,Weapon::Gun,enabled,false,false).fire);
-    CHECK(!c.sample(2.18,Weapon::Gun,enabled,false,false).aim);
+    CHECK(c.sample(2.13,Weapon::Gun,enabled,false,false).fire);
+    CHECK(!c.sample(2.30,Weapon::Gun,enabled,false,false).aim);
+    c.begin(2.4,Weapon::Gun,enabled,true);
+    CHECK(c.sample(2.42,Weapon::Gun,enabled,true,false).fire);
+    c.begin(2.48,Weapon::Gun,enabled,true);
+    CHECK(!c.sample(2.50,Weapon::Gun,enabled,true,false).fire);
+    CHECK(c.sample(2.56,Weapon::Gun,enabled,true,false).fire);
+    for (auto kind : {Weapon::Object,Weapon::Thrown}) {
+      Combat throwing;
+      throwing.begin(0,kind,enabled,false);
+      auto at=[&](double t,bool held=false) {return throwing.sample(t,kind,enabled,false,held);};
+      CHECK(at(.02).aim && !at(.13).fire && at(.19).fire);
+      CHECK(at(.55,true).fire && !at(.6).fire && at(.7).aim && !at(.8).aim);
+    }
     c.begin(3,Weapon::Other,enabled,false);
     auto other = c.sample(3.01,Weapon::Other,enabled,false,true);
     CHECK(other.fire && !other.aim && other.strike == Strike::None);

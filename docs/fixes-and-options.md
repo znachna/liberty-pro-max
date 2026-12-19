@@ -109,6 +109,11 @@ MetalFX the HUD is left at SDR white (the pixels it draws over the scene are
 not lifted), as are menus and loading screens; with SMAA or no anti-aliasing
 the whole picture is lifted.
 
+**Auto-aim on X** (Mac only) uses the game's lock-on while you hold X
+with a pistol, shotgun, SMG or assault rifle on foot. Bind X to Aim in
+the game's controls. Fire normally and release X to stop aiming. The
+option is off by default and inactive with LAN enabled.
+
 **Now playing**: in a vehicle, the song on the radio and its artist show at
 the top of the screen, under the station's name, for six seconds when you get
 in, retune, or the station moves on to another song. The name is the
@@ -141,7 +146,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-114 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+115 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -296,6 +301,7 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 |---|---|
 | The episodes, when their folders are in the game's | off |
 | Episodes' radio songs only in their own episode, not in IV | on |
+| Auto-aim on X (on foot, LAN off, requires X bound to Aim) | off |
 | Turn indicators when steering, hazard lights after a crash | off |
 | Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators) | off |
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |

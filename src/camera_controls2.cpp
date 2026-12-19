@@ -25,6 +25,7 @@
 
 #include "hook_util.h"
 #include "option.h"
+#include "runtime/hle/input_state.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -296,5 +297,63 @@ void hook_004A8DCA(Ctx& c) { c.ecx = SniperFlags(Rd32(c.ebx + 0x20)); }
 // decision (inside 00A60260).
 void hook_00A60463(Ctx& c) { WantsToAim(c); }
 void hook_00A607AC(Ctx& c) { WantsToAim(c); }
+
+// ---- GTAIV_AUTO_AIM_X --------------------------------------------------
+// Restrict the override to the player's own on-foot aim decision. No
+// changes to the pad, key bindings, fire button, or saved Auto Aiming flag.
+void f_00A60260_lifted(Ctx& c);
+void f_00A5B190_lifted(Ctx& c);
+namespace {
+constexpr uint32_t kTrigger = 0x26F8;
+constexpr uint32_t kKeyboardAim = 0x2C08;
+thread_local bool x_lock = false;
+
+bool AimWithX(const Ctx& c) {
+  static const bool enabled = OptionOn("GTAIV_AUTO_AIM_X", false);
+  static const bool lan = OptionOn("GTAIV_NET_LAN", false);
+  if (!enabled || lan || !recomp::g_key_down['X'].load(std::memory_order_relaxed)) return false;
+  // 00A624A9..BD puts the result of ped->GetPad in ESI, ped on the
+  // stack. 0086A110 returns the dummy pad when controls are disabled.
+  if (Rd32(c.esp) != 0x00A624C2 || c.esi != 0x011D8EA8) return false;
+  const uint32_t ped = Rd32(c.esp + 4);
+  if (!ped || ped != PlayerPed()) return false;
+  const uint32_t pad = c.esi;
+  // The network flag at the start of 006C1A10, controller state as at
+  // 00B4D3D0, and keyboard aim as decoded by 00A5DEDA.
+  if (Rd8(0x018CB4D5) || Rd8(pad + 0x328C) || (Rd8(ped + 0x26C) & 4)) return false;
+  // Leave melee, sniper rifles, heavy and thrown weapons alone.
+  const uint32_t slot = Rd32(ped + 0x2C8);
+  const uint32_t aim = pad + kKeyboardAim;
+  return slot >= 2 && slot <= 5 && (Rd8(aim + 6) ^ Rd8(aim + 4)) > 0x7F;
+}
+
+void AutoAimSetting(Ctx& c) {
+  CmpFlags<4>(c, x_lock ? 1u : Rd32(0x010FC0D8), 0);
+}
+}  // namespace
+
+void f_00A60260(Ctx& c) {
+  const bool outer = x_lock;
+  x_lock = AimWithX(c);
+  f_00A60260_lifted(c);
+  x_lock = outer;
+}
+
+// The full-trigger test. Leave the game's own handling of a held
+// trigger and the fallback to melee lock-on unchanged for other inputs.
+void f_00A5B190(Ctx& c) {
+  f_00A5B190_lifted(c);
+  if (x_lock) c.eax = 1;
+}
+
+// LEA ECX,[EBP+26F8]. Let the game's existing threshold / button history
+// logic decide when this is a new press rather than repeating every frame.
+void hook_00A5B2F9(Ctx& c) { c.ecx = c.ebp + (x_lock ? kKeyboardAim : kTrigger); }
+
+// CMP dword ptr [010FC0D8],0. The mission restrictions, target selection,
+// range and visibility tests surrounding these instructions stay in place.
+void hook_00996E15(Ctx& c) { AutoAimSetting(c); }
+void hook_0099A9A9(Ctx& c) { AutoAimSetting(c); }
+void hook_00A5B51C(Ctx& c) { AutoAimSetting(c); }
 
 }  // namespace recomp::gen

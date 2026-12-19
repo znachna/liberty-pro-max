@@ -14,6 +14,9 @@ guest camera response or mission scripts.
 | Phone | Separate presses, cancellation, no stale confirm or repeated hangup | Answer, scroll, dial, dismiss, reopen while driving |
 | Camera | Small drag, immediate release, threshold, manual priority | Test at 30 and 60 fps on foot, aiming, driving and on water |
 | Target | Visible hostile, manual character/car, generation, range, loss and LAN | Reproduce cee0343 crash by tapping a moving car and firing, then pause and resume |
+| Fist fight | Tap selects and switches. Punch starts a lock, hold chains, double adds a kick. Guard suppresses strikes. | Check turning, dodge on tap, block on hold, empty tap to leave, kick in More |
+| End of fight | Dead, distant or recycled target can transfer only to someone targeting the player. Otherwise release LT and cancel held actions. | Defeat opponent beside a bystander, then with another attacker. Check no jump, car entry or stray punch |
+| Arrest | Busted hides the entire overlay and resets input. Wanted and pursuit leave input available. | Escape before arrest, check grey screen with a finger down, verify clean controls after station respawn |
 | Recovery | Reset queued inputs and held actions | Switch roles, attach pad, background and resume |
 
 ## Field note

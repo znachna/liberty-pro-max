@@ -44,6 +44,7 @@ namespace recomp::gen {
 bool TouchVehicleExists(uint32_t handle);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
+bool TouchCanKick(uint32_t player);
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
 #endif
 
@@ -323,12 +324,12 @@ void f_008A1860(Ctx& c) {
   // The title frontend can transiently report active while the load
   // artwork is still up. Always let the load flag win.
   const bool load = Rd8(0x018CB06C) != 0;
-  if (load) {
+  if (load || touch::Busted(Rd32(0x0112D778))) {
     touch::loading = true;
     touch::chase.issue();
     GtaivTouchScene(c,0,false);
   } else if (++touch_frames % 3 == 0 || touch::loading.load() ||
-             touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
+             touch::meleeHeld.load() || touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
@@ -428,13 +429,8 @@ void f_008A1860(Ctx& c) {
       if (touch::OneOf(model,{"taxi","taxi2","cabby","rom"})) flags|=touch::Taxi;
     }
     ctx.hud=flags;
-    // Like the lock-on hooks, require a ped in the player's target slot.
-    // Without a lock, alternate punch (Y) could put the player in a car.
-    const uint32_t target = in_game && !menu && !in_vehicle && !phone &&
-        weapon == touch::Weapon::Melee ? Rd32(player_ped + 0x3A8) : 0;
-    const bool person = target && (Rd32(target + 0x28) & 0x3C0) == 0xC0;
-    const uint32_t state = person ? Rd32(target + 0xA84) : 0;
-    ctx.melee = person && state != 1 && state != 2 && (!modern || ctx.slot==0);
+    ctx.melee=controls && ctx.layout==touch::Foot && ctx.slot==0 &&
+              TouchCanKick(player_ped);
     c.eax = eax;
     c.ebx = ebx;
     c.esi = esi;

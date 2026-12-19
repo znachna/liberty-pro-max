@@ -149,22 +149,26 @@ bool Threat(uint32_t player,uint32_t ped) {
   return (Rd32(ped+0x264)&0x80000)!=0 || Rd32(ped+0x3A8)==player;
 }
 
+constexpr float fightRange=6.f, retainRange=7.5f;
+
 struct Candidate { Entity entity; float distance, score; int priority; };
 
 // 00999DB6 checks eligibility and range before scoring by angle. Reuse
 // that check and 0099A126's obstruction test, with our own ranking.
 uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint32_t* handle, bool retry=false) {
   const auto slot = Rd32(player+0x2C8);
-  if (Classify(slot)!=Weapon::Gun || !Rd32(player+0x20) || Rd8(0x018CB4D5)) return 0;
+  const bool melee=Classify(slot)==Weapon::Melee && handle;
+  if ((!melee && Classify(slot)!=Weapon::Gun) || !Rd32(player+0x20) || Rd8(0x018CB4D5)) return 0;
   const auto type = Rd32(player+0x2B0+12*(slot+5));
-  if (type>=0x3C) return 0;
+  if (!melee && type>=0x3C) return 0;
   // Same bounded weapon table lookup as 008DDEB0. A screen tap only
   // does read-only work here, never invokes combat/physics during render.
   const uint32_t info = 0x0124A600+type*0x110;
-  const float range = hook::RdF32(info+0x14);
+  const float range = melee ? (wanted!=noHandle && !tap ? retainRange : fightRange)
+                            : hook::RdF32(info+0x14);
   if (!(range>0 && range<=1000)) return 0;
   const WorldPoint origin = EntityPosition(player);
-  const bool center = !retry && !tap && wanted==noHandle;
+  const bool center = !melee && !retry && !tap && wanted==noHandle;
   const TouchViewMatrix camera;
   std::vector<Candidate> list;
   Walk(pedPool,[&](const Entity& ped) {
@@ -175,8 +179,15 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     float score = d;
     int priority=0;
     if (!tap && wanted==noHandle) {
-      priority=Threat(player,ped.addr) ? 1 : 2;
-      if (retry && priority==2 && rolesEnabled.load()) return;
+      if (melee) {
+        // A mission enemy flag by itself does not mean this person is fighting us.
+        const bool attacking=Rd32(ped.addr+0x3A8)==player;
+        if (retry && !attacking) return;
+        priority=attacking ? 0 : 1;
+      } else {
+        priority=Threat(player,ped.addr) ? 1 : 2;
+        if (retry && priority==2 && rolesEnabled.load()) return;
+      }
     }
     if (tap || center) {
       // Use a capsule spanning the visible torso and legs, including
@@ -226,6 +237,7 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     c.ecx = player+0xE7C;
     if (uint8_t(CallGuest(c,0x00999010,{p,0,0})) ||
         !Current(player,candidate.entity)) continue;
+    if (handle) *handle=candidate.entity.handle;
     return p;
   }
   return 0;
@@ -350,6 +362,7 @@ touch::Equipment GtaivTouchEquipment(uint32_t player) {
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   auto pick = touch::world.takeTap();
   if (!player || !touch::overlayActive.load()) {
+    if (pick) touch::world.resolve(*pick,touch::noHandle);
     touch::world.nearby({});
     return;
   }
@@ -358,6 +371,7 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   const auto origin=EntityPosition(player);
   CheckCamera(origin);
   touch::world.nearby(FindCar(c,origin));
+  if (pick && !canAim) touch::world.resolve(*pick,touch::noHandle);
   if (pick && canAim) {
     std::fprintf(stderr,"touch: screen pick started\n");
     uint32_t handle = touch::noHandle;
@@ -365,6 +379,66 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
     touch::world.resolve(*pick,handle);
     std::fprintf(stderr,"touch: tap %s\n",handle==touch::noHandle ? "miss" : "selected");
   }
+}
+
+// Read the current lock without trusting a cached entity pointer. Only
+// fists with a live lock may send X, which otherwise makes the player jump.
+bool TouchCanKick(uint32_t player) {
+  if (!player || Rd32(player+0x2C8)!=0 || !Rd32(player+0x20)) return false;
+  const auto target=Rd32(player+0x3A8);
+  const auto pool=Rd32(pedPool);
+  if (!pool || !target) return false;
+  // Only inspect the slot corresponding to this pointer, not every NPC.
+  const auto base=Rd32(pool), flags=Rd32(pool+4), stride=Rd32(pool+12);
+  if (!base || !flags || !stride || target<base || (target-base)%stride) return false;
+  const auto index=(target-base)/stride;
+  if (index>=8192 || index>=Rd32(pool+8) || flags>UINT32_MAX-index) return false;
+  const auto handle=(index<<8)|Rd8(flags+index);
+  bool valid=false;
+  Walk(pedPool,[&](const Entity& e) {
+    if (e.addr==target && Current(player,e))
+      valid=Distance2(EntityPosition(player),e.pos)<=retainRange*retainRange;
+  },handle);
+  return valid;
+}
+
+static bool SetTouchTarget(Ctx& c,uint32_t player,uint32_t target) {
+  if (!target) return false;
+  if (target==Rd32(player+0x3A8)) return true;
+  // Use the engine's reference-counted setter for both guns and fists.
+  c.ecx=player+0x2B0;
+  CallGuest(c,0x009CBE30,{target});
+  if (Rd32(player+0x3A8)!=target) return false;
+  const auto info=Rd32(player+0x228);
+  if (info) Wr8(info+0x475,1);
+  return true;
+}
+
+// Called only from the local player's weapon update, never from rendering.
+void GtaivTouchMelee(const Ctx& live,uint32_t player) {
+  if (!player || !touch::overlayActive.load() || !touch::meleeHeld.load() ||
+      touch::loading.load() || Rd8(0x018CB06C) || touch::Busted(Rd32(0x0112D778)) ||
+      Rd8(0x010FC63F) || Rd8(0x018CB4D5) || (Rd8(player+0x26C)&4) ||
+      !Rd32(player+0x20) || Rd32(player+0x2C8)>1) return;
+  const auto order=touch::world.fight();
+  if (!order) return;
+  Ctx c=live;
+  c.esp=(uint32_t(c.esp)-32u)&~15u;
+  uint32_t selected=noHandle, target=0;
+  if (order->following) {
+    Walk(pedPool,[&](const Entity& e) {
+      if (Current(player,e) && Distance2(EntityPosition(player),e.pos)<=retainRange*retainRange)
+        target=e.addr;
+    },order->handle);
+    if (target && target==Rd32(player+0x3A8)) return;
+    // Revalidate a dropped lock, never silently take a recycled slot.
+    if (target) target=Choose(c,player,order->handle,nullptr,&selected);
+    if (!target) target=Choose(c,player,noHandle,nullptr,&selected,true);
+  } else {
+    target=Choose(c,player,order->handle,nullptr,&selected);
+  }
+  if (!touch::world.finishFight(*order,selected) || !target) return;
+  if (!SetTouchTarget(c,player,target)) touch::world.finishFight(*order,noHandle);
 }
 
 void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry) {
@@ -377,14 +451,6 @@ void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry) {
   const uint32_t target = Choose(c,player,handle,nullptr,nullptr,retry);
   if (handle!=touch::noHandle && !target)
     std::fprintf(stderr,"touch: tapped target no longer eligible\n");
-  if (!target || target==Rd32(player+0x3A8)) return;
-  // The engine's own setter releases the old entity reference and
-  // registers the new one (0099AAB9). Never write a raw target pointer.
-  c.ecx = player+0x2B0;
-  CallGuest(c,0x009CBE30,{target});
-  if (handle!=touch::noHandle)
-    std::fprintf(stderr,"touch: tap lock %s\n",Rd32(player+0x3A8)==target ? "applied" : "released");
-  const auto info = Rd32(player+0x228);
-  if (info && Rd32(player+0x3A8)==target) Wr8(info+0x475,1);
+  if (target) SetTouchTarget(c,player,target);
 }
 } // namespace recomp::gen

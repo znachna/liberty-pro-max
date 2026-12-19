@@ -12,6 +12,8 @@ touch::Equipment GtaivTouchEquipment(uint32_t);
 bool TouchVehicleExists(uint32_t);
 touch::Candidates TouchCandidates(uint32_t,const touch::AimOrder&);
 void GtaivTouchScene(const Ctx&, uint32_t, bool);
+bool TouchCanKick(uint32_t);
+void GtaivTouchMelee(const Ctx&,uint32_t);
 void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
 }
 constexpr uint32_t player=0x40000, behind=0x42000, front=0x44000, car=0x60000;
@@ -249,6 +251,71 @@ int main() {
     CHECK(!tap(.02f));
     if (world.takeMiss()) combat.latched=false;
     CHECK(!combat.sample(1.5,eq.kind,true,false,false).aim);
+  }
+  {
+    CHECK(equip(0,0).tapAim());
+    world.tap({.3f,.5f},1.5f);
+    auto pending=world.takeTap();
+    world.nearest();
+    CHECK(pending && !world.fight());
+    world.resolve(*pending,256);
+    CHECK(!world.fight() && world.latch());
+    auto chosen=world.fight();
+    CHECK(chosen && chosen->handle==256);
+    world.clear();
+    touch::meleeHeld=true;
+    auto fight=[&] { GtaivTouchMelee(c,player); return Rd32(player+0x3A8); };
+    Wr32(player+0x3A8,0);
+    Wr32(front+0x1834,bits(4));
+    world.nearest();
+    CHECK(fight()==behind && TouchCanKick(player));
+    Wr32(front+0x3A8,player);
+    CHECK(fight()==behind); // no switching between strikes
+    CHECK(tap(.9f) && fight()==front);
+    Wr32(player+0x3A8,0);
+    CHECK(fight()==front); // recover a dropped native lock
+    CHECK(tap(.3f) && fight()==behind);
+    Wr32(behind+0xA84,2);
+    CHECK(!TouchCanKick(player));
+    CHECK(fight()==front && !world.takeMiss()); // active second opponent
+    Wr32(behind+0xA84,0);
+    Wr32(behind+0x264,0x80000);
+    Wr32(front+0xA84,1);
+    Wr32(player+0x3A8,0);
+    CHECK(!fight() && world.takeMiss()); // enemy flag alone isn't enough
+    CHECK(!fight() && !world.takeMiss());
+    Wr32(behind+0x264,0);
+    Wr32(front+0xA84,0);
+    world.nearest();
+    CHECK(fight()==front); // the active attacker outranks the closer person
+    Wr32(front+0x3A8,0);
+    Wr8(tags+2,Rd8(tags+2)+1);
+    Wr32(player+0x3A8,0);
+    CHECK(!fight() && world.takeMiss());
+    blocked=front;
+    denied=behind;
+    world.nearest();
+    CHECK(!fight() && world.takeUnopposed() && !world.takeMiss());
+    denied=0;
+    CHECK(tap(.9f) && !fight() && world.takeMiss());
+    blocked=0;
+    CHECK(tap(.9f) && fight()==front);
+    Wr32(front+0x1834,bits(8));
+    CHECK(!TouchCanKick(player));
+    Wr32(player+0x3A8,0);
+    CHECK(!fight() && world.takeMiss());
+    world.nearest();
+    auto old=world.fight();
+    world.clear();
+    CHECK(old && !world.finishFight(*old,256) && !world.fight());
+    world.nearest();
+    Wr32(0x0112D778,2);
+    CHECK(!fight());
+    world.clear();
+    Wr32(0x0112D778,0);
+    CHECK(!fight());
+    touch::meleeHeld=false;
+    equip(5,14);
   }
   Wr32(front+0x1838,bits(3.2f));
   CHECK(!tap(.7f));

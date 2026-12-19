@@ -24,6 +24,7 @@ int main() {
               "SAV_TEXT_SIZE 0.27000 0.58000 # keep\nHLP_help_text_size invalid");
   CHECK(HelpY(false)==.135f && HelpY(true)==.300f);
   CHECK(OwnHelpY(.13500002f) && OwnHelpY(.3f) && !OwnHelpY(.45f));
+  CHECK(Busted(2) && !Busted(0) && !Busted(1));
   CHECK(loading.load() && HideControls(true,false,true) && HideControls(false,false,false));
   CHECK(HideControls(true,true,false) && HideControls(true,true,true));
   CHECK(!HideControls(false,false,true) && !HideControls(false,true,false));
@@ -112,6 +113,9 @@ int main() {
       CHECK(Visible(Foot,Cover,false,kind!=Weapon::Melee,aim,false,true,flags));
     }
   }
+  CHECK(!Visible(Foot,Reload,false,false,true,false,false,CanAct|InFight));
+  CHECK(Visible(Foot,Reload,true,false,true,false,false,CanAct|InFight));
+  CHECK(Visible(Foot,Reload,false,false,true,false,false,CanAct|PromptB));
   CHECK(!Visible(Foot,Reload,false,true,true,false));
   CHECK(Visible(Foot,Reload,true,true,true,false));
   for (auto a : {Use, Camera, Radio, Horn, Gas, Brake, Handbrake, DriveByLeft, DriveByRight})
@@ -237,15 +241,25 @@ int main() {
     c.begin(.56,Weapon::Melee,enabled,true);
     CHECK(sample(.58).strike == Strike::Punch);
     CHECK(sample(.72).strike == Strike::None);
-    CHECK(sample(.91).strike == Strike::Alternate);
+    CHECK(sample(.91).strike == Strike::Kick);
     CHECK(!sample(1.02).aim);
     c.begin(1.1,Weapon::Melee,enabled,false);
     CHECK(sample(1.22,true).strike == Strike::Punch);
     CHECK(sample(1.35,true).strike == Strike::None);
-    CHECK(sample(1.62,true).strike == Strike::Kick);
+    CHECK(sample(1.62,true).strike == Strike::Punch);
     CHECK(!sample(1.73).aim);
     c.begin(1.75,Weapon::Melee,enabled,false,true);
     CHECK(sample(1.85).strike == Strike::Kick);
+    CHECK(sample(1.86,true,false).strike==Strike::None);
+    Combat stance;
+    stance.latched=true;
+    stance.begin(0,Weapon::Melee,enabled,true);
+    CHECK(stance.sample(.12,Weapon::Melee,enabled,false,true,true).strike==Strike::Punch);
+    CHECK(stance.sample(.50,Weapon::Melee,enabled,false,true,true,true).strike==Strike::None);
+    CHECK(stance.sample(.52,Weapon::Melee,enabled,false,true,true).strike==Strike::None);
+    CHECK(stance.sample(3,Weapon::Melee,enabled,false,false,true).aim);
+    stance={};
+    CHECK(!stance.sample(3.1,Weapon::Melee,enabled,false,true,false).aim);
     Combat unlocked;
     unlocked.begin(.1,Weapon::Melee,enabled,false);
     unlocked.begin(.23,Weapon::Melee,enabled,true);

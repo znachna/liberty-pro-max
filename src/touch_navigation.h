@@ -230,7 +230,7 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (save) return a == Use;
   if (a==Use && (hud&PromptY)) return true;
   if (a==Jump && (hud&PromptX)) return true;
-  if (a==Reload && ((hud&PromptB) || (!gun && (hud&InFight)))) return true;
+  if (a==Reload && (hud&PromptB)) return true;
   if (a==Pickup && (hud&PromptLB)) return true;
   if (!(hud&CanAct)) return a==Sprint && (hud&PromptA);
   if (a==ScopeZoom && (hud&Scope)) return aiming;

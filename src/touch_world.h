@@ -37,18 +37,27 @@ struct Pick { ScreenPoint point; float aspect; uint64_t serial; };
 
 // No guest pointers cross threads. Generation-tagged pool handles are
 // validated again on the game thread when the virtual LT reaches the player.
+struct FightOrder {
+  uint64_t serial;
+  uint32_t handle;
+  bool following;
+};
+
 class WorldInput {
   std::mutex mutex;
   uint64_t serial = 0;
   std::optional<Pick> pending;
   uint32_t ready = noHandle, requested = noHandle;
-  bool fresh = false, missed = false;
+  uint32_t pinned = noHandle;
+  bool fresh = false, missed = false, selecting = false, unopposed = false;
   CarHint car{};
  public:
   void tap(ScreenPoint point, float aspect) {
     std::lock_guard lock(mutex);
+    selecting=true;
+    unopposed=false;
     pending = Pick{point,aspect,++serial};
-    ready = requested = noHandle;
+    pinned = ready = requested = noHandle;
     fresh = missed = false;
   }
   std::optional<Pick> takeTap() {
@@ -60,6 +69,7 @@ class WorldInput {
   void resolve(Pick p, uint32_t handle) {
     std::lock_guard lock(mutex);
     if (p.serial == serial) {
+      selecting=false;
       ready = handle;
       missed = (handle == noHandle);
     }
@@ -90,12 +100,38 @@ class WorldInput {
     fresh = false;
     return result;
   }
+  // Never hold the input mutex while calling the guest. A tap, layout
+  // change or cancellation during a query supersedes its result.
+  std::optional<FightOrder> fight() {
+    std::lock_guard lock(mutex);
+    if (selecting || missed || ready!=noHandle || (!fresh && pinned==noHandle)) return {};
+    FightOrder order{serial,fresh ? requested : pinned,!fresh};
+    fresh=false;
+    requested=noHandle;
+    return order;
+  }
+  bool finishFight(FightOrder order, uint32_t handle) {
+    std::lock_guard lock(mutex);
+    if (order.serial!=serial) return false;
+    pinned=handle;
+    // A first punch with nobody nearby still works on breakable objects.
+    // Losing an established lock or missing a deliberate tap cancels all hits.
+    unopposed=handle==noHandle && !order.following && order.handle==noHandle;
+    missed=handle==noHandle && !unopposed;
+    return true;
+  }
+  bool takeUnopposed() {
+    std::lock_guard lock(mutex);
+    const bool result=unopposed;
+    unopposed=false;
+    return result;
+  }
   void clear() {
     std::lock_guard lock(mutex);
     ++serial;
     pending.reset();
-    fresh = missed = false;
-    requested = ready = noHandle;
+    fresh = missed = selecting = unopposed = false;
+    pinned = requested = ready = noHandle;
   }
   void nearby(CarHint value) { std::lock_guard lock(mutex); car = value; }
   CarHint nearby() { std::lock_guard lock(mutex); return car; }

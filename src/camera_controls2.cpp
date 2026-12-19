@@ -36,6 +36,7 @@
 namespace recomp::gen {
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+void GtaivTouchMelee(const Ctx& live, uint32_t player);
 void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry);
 #endif
 
@@ -334,7 +335,7 @@ thread_local AimDecision aimDecision;
 bool AssistedAimHeld(const Ctx& c) {
   static const bool enabled = OptionOn("GTAIV_AUTO_AIM", false);
   static const bool lan = OptionOn("GTAIV_NET_LAN", false);
-  if (lan || (!enabled && !touch::aiming.load())) return false;
+  if (lan || (!enabled && !touch::aiming.load() && !touch::meleeHeld.load())) return false;
   // 00A624A9..BD puts the result of ped->GetPad in ESI, ped on the
   // stack. 0086A110 returns the dummy pad when controls are disabled.
   if (Rd32(c.esp) != 0x00A624C2 || c.esi != 0x011D8EA8) return false;
@@ -344,7 +345,12 @@ bool AssistedAimHeld(const Ctx& c) {
   // The network flag at the start of 006C1A10, controller state as at
   // 00B4D3D0, and keyboard aim as decoded by 00A5DEDA.
   if (Rd8(0x018CB4D5) || (Rd8(ped + 0x26C) & 4)) return false;
-  // Leave melee, sniper rifles, heavy and thrown weapons alone.
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  // Keep native melee input and stance. Only supply the selected opponent.
+  if (touch::meleeHeld.load() && (Rd8(pad+kTrigger+6)^Rd8(pad+kTrigger+4))>0x7F)
+    GtaivTouchMelee(c,ped);
+#endif
+  // Gun assistance has its own switching rules.
   if (touch::Classify(Rd32(ped + 0x2C8)) != touch::Weapon::Gun) return false;
   if (touch::aiming.load() && (Rd8(pad + kTrigger + 6) ^ Rd8(pad + kTrigger + 4)) > 0x7F) {
     aimDecision.touchscreen = true;

@@ -15,6 +15,9 @@ inline std::atomic<bool> loading{true};
 inline bool HideControls(bool screen, bool menu, bool inGame) {
   return screen || (!menu && !inGame);
 }
+// 0112D778 is the game result used by the busted music, not the wanted level.
+constexpr bool Busted(uint32_t result) { return result==2; }
+inline std::atomic<bool> meleeHeld{false};
 inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};
 inline std::atomic<bool> panning{false}, phoneInput{false};
@@ -69,7 +72,7 @@ constexpr Weapon Classify(uint32_t slot, uint32_t type=0) {
 struct Equipment {
   Weapon kind=Weapon::Other;
   bool canSwitch=false;
-  bool tapAim(bool enabled=true) const { return enabled && kind==Weapon::Gun; }
+  bool tapAim(bool enabled=true) const { return enabled && (kind==Weapon::Gun || kind==Weapon::Melee); }
   uint32_t buttons(bool vehicle) const {
     if (vehicle) return CarWeapons; // X also controls the headlights.
     return canSwitch && kind!=Weapon::Object ? Weapons : 0;
@@ -116,7 +119,7 @@ struct RunGesture {
   }
 };
 
-enum class Strike { None, Punch, Alternate, Kick };
+enum class Strike { None, Punch, Kick };
 struct Combat {
   bool latched = false, doubleTap = false, explicitKick = false;
   double started = -1, until = -1;
@@ -145,28 +148,27 @@ struct Combat {
     doubleTap = false;
     until = melee ? now+.33 : fireAt+(Throwable(weapon) ? .17 : weapon==Weapon::Gun ? .145 : .10);
   }
-  Output sample(double now, Weapon weapon, bool autoAim, bool aim, bool attack, bool target = false) {
+  Output sample(double now, Weapon weapon, bool autoAim, bool aim, bool attack, bool target = false, bool guarding = false) {
     const bool melee = weapon == Weapon::Melee;
     const bool assist = autoAim && weapon == Weapon::Gun;
     const bool targeting = latched || aim;
+    if (melee && guarding) started = until = -1;
     const double age = now - started;
     const bool active = started >= 0 && (attack || now < until);
     if (!active) started = -1;
     const bool fire = active && !melee && now>=fireAt;
     if (firing && !fire && Throwable(weapon)) releaseAim=now+.16;
     firing=fire;
-    // First engage LT, then pulse a strike. The second tap queues the
-    // alternate punch without delaying the first one. Hold mixes in kicks.
-    // Y enters cars and X jumps outside melee, so gate both on a live lock.
+    // A held fist repeats punches. Only a live unarmed lock can use X
+    // (otherwise jump). Y is reserved for interaction, including car entry.
     Strike strike = Strike::None;
     if (active && melee && age >= .085) {
       constexpr double period = .39;
       const int index = int((age-.085)/period);
       if (std::fmod(age-.085,period) < .115) {
-        strike = Strike::Punch;
-        if (explicitKick) strike = Strike::Kick;
-        else if (target && doubleTap && index == 1) strike = Strike::Alternate;
-        else if (target && (index & 1)) strike = Strike::Kick;
+        if (explicitKick) strike = target ? Strike::Kick : Strike::None;
+        else if (target && doubleTap && index==1) strike = Strike::Kick;
+        else strike = Strike::Punch;
       }
     }
     return {targeting || (active && (melee || assist || Throwable(weapon))) || now<releaseAim, fire, strike};

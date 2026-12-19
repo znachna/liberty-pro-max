@@ -134,10 +134,16 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   can enter the same digit twice.
   From the phone home screen, tap **Dial** to send Up and open number
   entry. Use the four arrows or swipes to highlight a digit and confirm it.
-- With fists selected, tap **Punch** for a single hit. A double tap adds
-  an alternate punch, and holding alternates punches and kicks. Both
-  follow-ups require a live target. **Run** acts as dodge in melee stance.
-  The extra controls include manual Kick and Aim.
+- With touch auto-aim on and fists selected, tap a person within six
+  metres to face them. Tap someone else to switch or empty space to exit.
+  **Punch** also selects an opponent, preferring someone attacking you.
+  Hold for a series of punches or double tap for a punch and kick.
+  **Run** becomes **Guard** in stance. Tap it to dodge or hold to block.
+  Manual Kick is in **…** with a live unarmed lock. The lock persists
+  between hits. After a defeat only a person actively targeting you can
+  take over. Otherwise the controls leave the stance.
+- During the completed arrest screen the whole overlay releases input
+  and disappears. A wanted level alone leaves the controls available.
 - With a gun, press **Aim** once to stay aimed and again to release.
   Swipe on Aim to cycle targets. With touch auto-aim enabled, tapping
   someone explicitly or centring the crosshair on them takes precedence.

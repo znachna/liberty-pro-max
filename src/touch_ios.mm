@@ -151,8 +151,8 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
     icon = @"figure.kickboxing";
     pad = @"X";
   } else if (melee && b.action == Sprint && aimingNow) {
-    title = ru ? @"Уворот" : @"Dodge";
-    icon = @"figure.fencing";
+    title = ru ? @"Защита" : @"Guard";
+    icon = @"hand.raised.fill";
   } else if (b.action == Aim && aimingNow && weapon == Weapon::Gun && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false)) {
     title = ru ? @"‹ Цель ›" : @"‹ Target ›";
     icon = @"scope";
@@ -266,6 +266,7 @@ struct Track {
 @interface GtaivTouchView : UIView
 - (void)tick;
 - (void)releaseAll;
+- (void)suspendControls;
 @end
 
 @implementation GtaivTouchView {
@@ -275,7 +276,7 @@ struct Track {
   Layout _layout;
   Weapon _weapon;
   bool _save, _enabled, _manual, _aiming, _showPhone, _phoneCall;
-  bool _expanded, _wasPhone, _onCall;
+  bool _expanded, _wasPhone, _onCall, _canKick;
   double _openingUntil, _enterAt;
   PhoneKeys _phoneKeys, _stationKeys;
   MapZoom _zoom;
@@ -365,6 +366,34 @@ struct Track {
 
 - (void)resign:(NSNotification*)note { [self releaseAll]; }
 
+- (void)suspendControls {
+  _showPhone=_phoneCall=_wasPhone=_raw=_expanded=_canKick=false;
+  [self releaseAll];
+  [self refresh];
+}
+
+- (void)enterFight {
+  if (!_combat.latched) {
+    // A finger already on Run must not turn into a block on the first hit.
+    _run={};
+    _until[Sprint]=_until[Jump]=0;
+    std::erase_if(_tracks,[](const auto& e){ return e.second.action==Sprint; });
+  }
+  _combat.latched=true;
+}
+
+- (void)endFight {
+  world.clear();
+  touch::meleeHeld=false;
+  _combat={};
+  _run={};
+  _until[Sprint]=_until[Jump]=_until[Reload]=0;
+  std::erase_if(_tracks,[](const auto& e) {
+    const auto a=e.second.action;
+    return a==Attack || a==Reload || a==Sprint || a==Aim;
+  });
+}
+
 - (void)releaseAll {
   _tracks.clear();
   _zoom = {};
@@ -387,6 +416,7 @@ struct Track {
   std::fill_n(_until, Count, 0.);
   _combat = {};
   touch::aiming = false;
+  touch::meleeHeld = false;
   touch::switchTarget = 0;
   _ring.hidden = _knob.hidden = YES;
   _lookX = _lookY = 0;
@@ -402,8 +432,8 @@ struct Track {
     UIView* v = _buttons[b.action];
     v.hidden = !Visible(_layout,b.action,_expanded,Chasing(_layout) ? _weapon==Weapon::Gun : _weapon != Weapon::Melee,_aiming,_save,_car.nearby,_hud);
     if (_layout==Scene && CACurrentMediaTime()>=_sceneUntil) v.hidden=YES;
-    if (_roles && _layout==Foot && b.action==Reload && _weapon==Weapon::Melee &&
-        !(_hud&(PromptB|InFight))) v.hidden=YES;
+    if (_layout==Foot && b.action==Reload && _weapon==Weapon::Melee &&
+        !(_hud&PromptB) && !_canKick) v.hidden=YES;
     if (b.action==Dial && (!phone || _onCall)) v.hidden=YES;
     if (phone && (b.action==More || b.action==Nav || (_onCall && b.action>=Up && b.action<=Right))) v.hidden=YES;
     if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
@@ -595,7 +625,7 @@ struct Track {
     t.stick = _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
         (!PhoneDriving(_layout) || t.at.y>CGRectGetMidY(self.bounds)) && !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
     if (t.stick && std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) {
-      if (!(_layout==Foot && _enabled && _weapon==Weapon::Gun) && !(Chasing(_layout) && _assist)) continue;
+      if (!(_layout==Foot && Equipment{_weapon}.tapAim(_enabled)) && !(Chasing(_layout) && _assist)) continue;
       t.stick = false;
       t.tapOnly = true;
     }
@@ -607,16 +637,21 @@ struct Track {
       _ring.center = _knob.center = t.at;
       _ring.hidden = _knob.hidden = NO;
     }
-    if (t.action == Attack || (_layout == Foot && t.action == Reload && _weapon == Weapon::Melee &&
-        (!_roles || ((_hud&InFight) && sceneState.read().melee)))) {
-      _run = {};
-      if (!(t.action==Reload && (_hud&PromptB)))
-        _combat.begin(now,_weapon,_enabled && !(_roles && (_hud&InCover) && !_aiming),_aiming,t.action == Reload);
+    const bool fighting=_layout==Foot && _weapon==Weapon::Melee;
+    const bool kick=fighting && t.action==Reload && !(_hud&PromptB);
+    if (kick && (!_canKick || !sceneState.read().melee)) continue;
+    if (t.action==Attack || kick) {
+      _run={};
+      if (fighting && _enabled && !_combat.latched && (_hud&CanAct)) {
+        world.nearest();
+        [self enterFight];
+      }
+      _combat.begin(now,_weapon,_enabled && !(_roles && (_hud&InCover) && !_aiming),_aiming,kick);
     }
     if (t.action == Sprint && _layout == Foot) {
       if (std::any_of(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.action == Sprint;}))
         continue;
-      if (_run.begin(now,!_aiming && !_save && (_hud&CanAct))) _until[Jump] = now + .105;
+      if (_run.begin(now,!_aiming && !_combat.latched && !_save && (_hud&CanAct))) _until[Jump] = now + .105;
     }
     if (t.action == Call || t.action == Nav) {
       const auto game = sceneState.read();
@@ -805,12 +840,18 @@ struct Track {
     if (t.action == Sprint && _layout==Foot)
       _run.end(now,now-t.began,!_aiming && std::hypot(end.x-t.start.x,end.y-t.start.y)<22);
     if (t.action == Aim && !t.swiped) {
-      _combat.latched = !_combat.latched;
-      if (!_combat.latched) world.clear();
+      if (_combat.latched) {
+        _combat.latched=false;
+        if (_weapon==Weapon::Melee) [self endFight];
+        else world.clear();
+      } else if (_enabled && _weapon==Weapon::Melee) {
+        world.nearest();
+        [self enterFight];
+      } else _combat.latched=true;
     }
     if (_layout==Foot && t.action==Count && !t.swiped && now-t.began<.36 &&
         std::hypot(end.x-t.start.x,end.y-t.start.y)<=16) {
-      if (_enabled && _weapon==Weapon::Gun) {
+      if (Equipment{_weapon}.tapAim(_enabled) && (_hud&CanAct)) {
         const auto p=[self normalized:end];
         world.tap({float(p.x),float(p.y)},float(self.bounds.size.width/self.bounds.size.height));
       } else if (_combat.latched) _combat.latched=false;
@@ -891,10 +932,13 @@ struct Track {
     menuPointer.cancel();
     std::erase_if(_tracks,[](const auto& e){ return e.second.pointer; });
   }
-  const bool changed = hud!=_hud || _weapon != weapon || save != _save || car.nearby != _car.nearby;
+  const bool canKick=mode==Foot && context.melee && now<_freshUntil;
+  const bool changed = canKick!=_canKick || hud!=_hud || _weapon != weapon || save != _save || car.nearby != _car.nearby;
+  _canKick=canKick;
   _hud=hud;
   _car = car;
-  if (_weapon != weapon || (_roles && mode==Foot && slotChanged)) {
+  if (_weapon != weapon || ((_roles || _weapon==Weapon::Melee) && mode==Foot && slotChanged)) {
+    if (_weapon==Weapon::Melee && _combat.latched) [self endFight];
     world.clear();
     // A held punch must never become a gunshot or a thrown grenade.
     _combat = {};
@@ -928,9 +972,17 @@ struct Track {
                          CGPointMake(_guide.point.x*self.bounds.size.width,_guide.point.y*self.bounds.size.height);
     _mark.tintColor=_guide.aligned ? [UIColor colorWithRed:.3 green:.85 blue:.81 alpha:1] : UIColor.whiteColor;
   }
-  if (mode==Foot && weapon==Weapon::Gun && _enabled) {
-    if (world.takeMiss()) { _combat.latched=false; world.clear(); }
-    else if (world.latch()) _combat.latched=true;
+  const bool melee=mode==Foot && weapon==Weapon::Melee;
+  if (mode==Foot && Equipment{weapon}.tapAim(_enabled)) {
+    if (world.takeMiss()) {
+      if (melee && _combat.latched) [self endFight];
+      else { _combat.latched=false; world.clear(); }
+    } else if (world.latch()) {
+      if (melee) [self enterFight];
+      else _combat.latched=true;
+    } else if (melee && world.takeUnopposed()) {
+      _combat.latched=false;
+    }
   }
   const double dt = std::clamp(now-_lastTick,1./240,1./20);
   _lastTick = now;
@@ -1044,16 +1096,16 @@ struct Track {
     down[Gas]=false;
     for (auto& [id,t]:_tracks) t.pedal={};
   } else if (pedalFire) down[DriveBy]=true;
-  const bool melee = mode==Foot && weapon==Weapon::Melee;
   const bool blind=_roles && (hud&InCover) && !_combat.latched && !down[Aim];
   const auto combat = _combat.sample(now,weapon,_enabled && !blind,down[Aim],down[Attack] || (melee && down[Reload]),
-                                     context.melee);
+                                     _canKick,melee && (_combat.latched || _aiming) && down[Sprint]);
   if (_aiming != combat.aim) {
     _aiming = combat.aim;
     [self refresh];
   }
   if (!_aiming || weapon != Weapon::Gun) touch::switchTarget = 0;
   [self placeCar];
+  touch::meleeHeld=melee && _combat.latched && _enabled && (hud&CanAct);
   const bool wasAiming = touch::aiming.load();
   const bool aimingGun = _aiming && weapon == Weapon::Gun;
   if (aimingGun && !wasAiming && _enabled) world.nearest();
@@ -1103,7 +1155,6 @@ struct Track {
   }
   switch (combat.strike) {
     case Strike::Punch: buttons[B] = true; break;
-    case Strike::Alternate: buttons[Y] = true; break;
     case Strike::Kick: buttons[X] = true; break;
     case Strike::None: break;
   }
@@ -1142,7 +1193,7 @@ struct Track {
   if (RealPad()) {
     touch::overlayActive = false;
     if (g_pad) {
-      [self.view releaseAll];
+      [self.view suspendControls];
       self.view.hidden = YES;
       DetachPad();
     }
@@ -1167,9 +1218,9 @@ struct Track {
   }
   if (touch::loading.load()) {
     if (!self.view.hidden) {
-      [self.view releaseAll];
+      [self.view suspendControls];
       self.view.hidden = YES;
-      std::fprintf(stderr,"touch: hidden during loading\n");
+      std::fprintf(stderr,"touch: hidden during loading or arrest\n");
     }
     return;
   }

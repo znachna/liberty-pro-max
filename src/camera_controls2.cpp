@@ -360,7 +360,7 @@ bool AssistedAimHeld(const Ctx& c) {
   if (touch::Classify(Rd32(ped + 0x2C8)) != touch::Weapon::Gun) return false;
   if (touch::aiming.load() && (Rd8(pad + kTrigger + 6) ^ Rd8(pad + kTrigger + 4)) > 0x7F) {
     aimDecision.touchscreen = true;
-    return enabled;
+    return enabled && !touch::softCover.load();
   }
   const uint32_t aim = pad + kKeyboardAim;
   return enabled && !Rd8(pad + 0x328C) && (Rd8(aim + 6) ^ Rd8(aim + 4)) > 0x7F;

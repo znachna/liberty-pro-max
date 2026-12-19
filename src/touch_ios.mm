@@ -297,6 +297,10 @@ struct Track {
   UIImageView *_carArrow, *_coverArrow;
   float _steering;
   Combat _combat;
+  Burst _burst;
+  SoftPull _pull;
+  double _manualUntil;
+  double _hiddenAt;
   UIView *_ring, *_knob;
   CGRect _area;
   CGFloat _lookX, _lookY, _radius;
@@ -308,6 +312,7 @@ struct Track {
     self.multipleTouchEnabled = YES;
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _enabled = OptionOn("GTAIV_AUTO_AIM",false) && !OptionOn("GTAIV_NET_LAN",false);
+    touch::switchAfterKill=OptionOn("GTAIV_AUTO_SWITCH_ON_KILL",false);
     _manual = _enabled && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false);
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
     _roles = ![prefs objectForKey:@"TouchRoles"] || [prefs boolForKey:@"TouchRoles"];
@@ -402,6 +407,10 @@ struct Track {
 
 - (void)releaseAll {
   _tracks.clear();
+  _burst={};
+  _pull={};
+  _manualUntil=_hiddenAt=0;
+  touch::openBurst=touch::softCover=touch::protectedBurst=touch::touchAssist=false;
   _zoom = {};
   menuPointer.cancel();
   world.clear();
@@ -618,8 +627,13 @@ struct Track {
       chase.issue();
       _guide={};
     }
-    if ((t.action==DriveBy || t.action==DriveByRight) && Chasing(_layout) && _assist &&
-        (_hud&GunReady) && (_hud&CanAct) && !(_hud&NoAssist) &&
+    const bool vehicleShot=(Chasing(_layout) && (t.action==DriveBy || t.action==DriveByRight)) ||
+                           (_layout==Pilot && (t.action==FlightFire || t.action==AuxFire));
+    if (vehicleShot || t.action==Attack || (t.action==Aim && _burst.intent==Burst::Stopped)) {
+      _burst={};
+      touch::openBurst=touch::protectedBurst=false;
+    }
+    if (vehicleShot && _assist && CombatRole(_layout,_hud) && (_hud&CanAct) && !(_hud&NoAssist) &&
         !((_hud&CopCar) && (_hud&PromptLB) && !(_hud&Fast)) && chase.read().kind==AimOrder::Idle) {
       AimOrder shot;
       shot.kind=AimOrder::Fire;
@@ -969,6 +983,9 @@ struct Track {
   if (_weapon != weapon || ((_roles || _weapon==Weapon::Melee) && mode==Foot && slotChanged)) {
     if (_weapon==Weapon::Melee && _combat.latched) [self endFight];
     world.clear();
+    _burst={};
+    _pull={};
+    touch::protectedBurst=false;
     // A held punch must never become a gunshot or a thrown grenade.
     _combat = {};
     _until[Reload] = 0;
@@ -986,11 +1003,18 @@ struct Track {
   if (mode != _layout || !CGRectEqualToRect(Usable(self),_area)) [self show:mode];
   else if (changed || callChanged) [self refresh];
   const bool fresh=now<_freshUntil;
+  touch::touchAssist=_enabled && mode==Foot && fresh && (hud&CanAct);
+  touch::touchAspect=float(self.bounds.size.width/std::max(1.,double(self.bounds.size.height)));
+  touch::softCover=_enabled && mode==Foot && (hud&InCover);
   _guide=CombatRole(mode,hud) && _assist && fresh && (hud&CanAct) &&
           !(hud&NoAssist) ? chase.guide() : Guide{};
   const bool footMark=mode==Foot && _enabled && _aiming && fresh &&
                       (hud&CanAct) && context.focus.visible;
-  _mark.hidden=!_guide.active && !footMark;
+  const auto target=mode==Foot ? context.focus.state : _guide.state;
+  if (!target.blocked) _hiddenAt=0;
+  else if (!_hiddenAt) _hiddenAt=now;
+  _mark.hidden=(!_guide.active && !footMark) || (target.blocked && now-_hiddenAt>.35) ||
+               (mode==Foot && (hud&Scope));
   if (!_mark.hidden) {
     const bool arrow=!footMark && !_guide.visible;
     const auto point=footMark ? context.focus.point : _guide.point;
@@ -1003,7 +1027,14 @@ struct Track {
                                      self.bounds.size.height*(.5-.32*std::cos(_guide.direction))) :
                          CGPointMake(point.x*self.bounds.size.width,point.y*self.bounds.size.height);
     const bool onTarget=footMark ? std::hypot(context.focus.error.x,context.focus.error.y)<.014f : _guide.aligned;
-    _mark.tintColor=onTarget ? [UIColor colorWithRed:.3 green:.85 blue:.81 alpha:1] : UIColor.whiteColor;
+    _mark.tintColor=target.hit ? UIColor.systemRedColor : target.blocked ? UIColor.systemOrangeColor :
+                    onTarget ? UIColor.systemGreenColor : UIColor.whiteColor;
+    if (!arrow) {
+      const double error=footMark ? std::hypot(context.focus.error.x,context.focus.error.y) :
+                                    std::hypot(_guide.yaw,_guide.pitch);
+      const double size=.78+std::min(.22,2.4*error);
+      _mark.transform=CGAffineTransformMakeScale(size,size);
+    }
   }
   const bool melee=mode==Foot && weapon==Weapon::Melee;
   if (mode==Foot && Equipment{weapon}.tapAim(_enabled)) {
@@ -1116,7 +1147,7 @@ struct Track {
     }
     t.last = t.at;
   }
-  if (Chasing(mode) && !down[DriveBy] && !down[DriveByRight]) {
+  if (CombatRole(mode,hud) && !down[DriveBy] && !down[DriveByRight] && !down[FlightFire] && !down[AuxFire]) {
     if (chase.read().fromFire) {
       chase.endFire();
       _guide={};
@@ -1130,8 +1161,32 @@ struct Track {
     for (auto& [id,t]:_tracks) t.pedal={};
   } else if (pedalFire) down[DriveBy]=true;
   const bool blind=_roles && (hud&InCover) && !_combat.latched && !down[Aim];
-  const auto combat = _combat.sample(now,weapon,_enabled && !blind,down[Aim],down[Attack] || (melee && down[Reload]),
+  auto combat = _combat.sample(now,weapon,_enabled && !blind,down[Aim],down[Attack] || (melee && down[Reload]),
                                      _canKick,melee && (_combat.latched || _aiming) && down[Sprint]);
+  const bool vehicleFire=CombatRole(mode,hud) && _assist && !_preview && !(hud&NoAssist) &&
+      !((hud&CopCar) && (hud&PromptLB) && !(hud&Fast));
+  const bool gunFire=mode==Foot && weapon==Weapon::Gun && _enabled &&
+      (!blind || _burst.intent==Burst::Stopped);
+  if (gunFire || vehicleFire) {
+    const bool held=gunFire ? combat.fire : down[DriveBy] || down[DriveByRight] || down[FlightFire] || down[AuxFire];
+    const bool allowed=_burst.allow(now,held,target);
+    if (held && (!allowed || !fresh)) {
+      if (gunFire) combat.fire=false;
+      else down[DriveBy]=down[DriveByRight]=down[FlightFire]=down[AuxFire]=false;
+    }
+    if (gunFire && _burst.linger>0 && !down[Aim]) {
+      if (now<_burst.linger) combat.aim=true;
+      else {
+        _combat.latched=false;
+        _burst.linger=0;
+        combat.aim=false;
+        world.clear();
+      }
+    }
+    if (gunFire && _burst.intent==Burst::Stopped && !_burst.linger) combat.aim=false;
+  } else _burst={};
+  touch::openBurst=_burst.intent==Burst::Open;
+  touch::protectedBurst=_burst.intent==Burst::Threats || _burst.intent==Burst::Stopped;
   if (_aiming != combat.aim) {
     _aiming = combat.aim;
     [self refresh];
@@ -1146,7 +1201,7 @@ struct Track {
   const bool aimingGun = _aiming && weapon == Weapon::Gun;
   if (aimingGun && !wasAiming && _enabled) world.nearest();
   if (!aimingGun && wasAiming) world.clear();
-  touch::aiming = aimingGun;
+  touch::aiming = aimingGun || (_enabled && _aiming && mode==Foot && (hud&Scope));
   touch::running = mode == Foot && down[Sprint] && !_aiming && !down[RawTrigger] && !down[Attack] && !save;
   if (mode == Vehicle) {
     // A short camera nudge towards the chosen side, then allow fine
@@ -1195,19 +1250,32 @@ struct Track {
     case Strike::None: break;
   }
   const auto pan=Pan(dx,dy,dt,self.bounds.size.height,_aiming,(hud&Scope) && _aiming);
+  if (pan.x || pan.y) _manualUntil=now+.18;
+  if (!footMark) _pull={};
+  if ((hud&InCover) && std::hypot(pan.x,pan.y)>.82) world.releaseChoice(target.id);
   _lookX=pan.x;
   _lookY=pan.y;
   if (mode==Activity) {
     _lookX=rightStick.x;
     _lookY=rightStick.y;
-  } else if (footMark && aimingGun && !pan.x && !pan.y && _combat.latched) {
+  } else if (footMark && (hud&(InCover|Scope))) {
+    const auto adjusted=_pull.sample(now,pan,context.focus.error,touchAspect.load(),target,hud&Scope);
+    _lookX=adjusted.x;
+    _lookY=adjusted.y;
+  } else if (footMark && aimingGun && now>=_manualUntil && _combat.latched && !target.blocked) {
     // Let the native lock turn the player. Nudge the same right stick
     // used for manual adjustment and stop when the sight reaches the mark.
     _lookX=Correction(context.focus.error.x,.005,.46);
     _lookY=Correction(context.focus.error.y,.005,.42);
-  } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack] && !pan.x && !pan.y) {
-    _lookX=Correction(_guide.yaw,.007,.73);
-    _lookY=Correction(_guide.pitch,.007,.48);
+  } else if (_guide.active && !_preview && !target.blocked && !down[LookBack] && now>=_manualUntil) {
+    // Pilot assist moves the view only. Never commandeer flight axes.
+    if (mode==Pilot) {
+      _lookX=Correction(_guide.yaw,.012,.38);
+      _lookY=Correction(_guide.pitch,.012,.34);
+    } else {
+      _lookX=Correction(_guide.yaw,.007,.73);
+      _lookY=Correction(_guide.pitch,.007,.48);
+    }
   }
   touch::panning=mode!=Activity && mode!=Menu && !PhoneView(mode) &&
                   (_lookX || _lookY || (_guide.active && !_preview && mode!=Pilot));

@@ -81,6 +81,7 @@ class WorldInput {
   uint32_t ready = noHandle, requested = noHandle;
   uint32_t pinned = noHandle, zoneTarget = noHandle;
   Zone zone=Zone::Torso;
+  uint32_t chosen=noHandle, tracked=noHandle;
   bool fresh = false, missed = false, selecting = false, unopposed = false;
   CarHint car{};
  public:
@@ -108,6 +109,10 @@ class WorldInput {
       missed = (handle == noHandle);
     }
   }
+  Zone preferredZone(uint32_t target) {
+    std::lock_guard lock(mutex);
+    return zoneTarget==noHandle || zoneTarget==target ? zone : Zone::Torso;
+  }
   Zone zoneFor(uint32_t target) {
     std::lock_guard lock(mutex);
     if (target!=zoneTarget) {
@@ -130,10 +135,23 @@ class WorldInput {
   bool latch() {
     std::lock_guard lock(mutex);
     if (ready == noHandle) return false;
-    requested = ready;
+    chosen=requested=ready;
     ready = noHandle;
     fresh = true;
     return true;
+  }
+  uint32_t remember(uint32_t current) {
+    std::lock_guard lock(mutex);
+    if (current!=noHandle) tracked=current;
+    return tracked;
+  }
+  uint32_t deliberate() {
+    std::lock_guard lock(mutex);
+    return chosen;
+  }
+  void releaseChoice(uint32_t old) {
+    std::lock_guard lock(mutex);
+    if (chosen==old) chosen=noHandle;
   }
   void nearest() {
     std::lock_guard lock(mutex);
@@ -178,7 +196,7 @@ class WorldInput {
     ++serial;
     pending.reset();
     fresh = missed = selecting = unopposed = false;
-    pinned = requested = ready = zoneTarget = noHandle;
+    tracked = chosen = pinned = requested = ready = zoneTarget = noHandle;
     zone=Zone::Torso;
   }
   void nearby(CarHint value) { std::lock_guard lock(mutex); car = value; }

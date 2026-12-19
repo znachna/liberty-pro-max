@@ -25,6 +25,10 @@ guest camera response or mission scripts.
 | Selected person | Reject own vehicle, dead or recycled occupants and empty seats. Explicit passenger beats car, attacker beats driver. | Select an occupant on foot and from a different car. Check crossing traffic and entry/exit. |
 | Body selection | Tap head, torso and legs. Vertical aim step preserves lock. No stale region after switching, cancellation or role change. | Test a moving and seated person, manual pan, horizontal cycle and shot timing. |
 | Melee taps | Tolerate finger drift. Fists and bat acquire but skip seated peds. No kick with a bat. | Lock and switch without firing, touch empty space to leave, check defence and handoff. |
+| Threat order | Attacker, enemy or pursuing officer beats neutral centre or driver. Manual tap wins. Stable until blocked/lost. | Place a bystander in front of distant enemies, repeat in a car |
+| Fire intent | Hold on a threat, pause for cover, resume on exposure, stop after final kill. Explicit neutral and new press reset intent. | Release/repress, change weapons, move passenger to driver, check blind fire and manual trigger |
+| Sight | Compare view and weapon traces. Use exposed region then restore preferred part. Reject stale handles. | Wall, shoulder, car roof, windscreen, occupied boat. Observe response at 30 and 60 fps |
+| Soft aim and feedback | Bounded cover ramp, slow scope, break on flick, reset on loss. Damage indication requires attribution. | Check peek and corrections, pilot weapons, aim marker, grenades, LAN and real pad bypass |
 | Recovery | Reset queued inputs and held actions | Switch roles, attach pad, background and resume |
 
 ## Field note
@@ -32,4 +36,13 @@ guest camera response or mission scripts.
 The cee0343 device log ends with SIGBUS at guest 0x310 in 004151B0,
 called through 00B3D2E0 and 00B45F30. The generated native table binds
 00B45F30 to 59471B11. Avoid that on-screen query during the render callback.
-Retain the original log outside Git. Check saves and settings before and after installation.
+Retain the original log outside Git.
+
+The old centre override could promote a passing neutral over an attacker.
+See Threat order and Fire intent. Sight uses 0092A400 with the call shape
+at 00A5BCAE, a single aligned result and a validated vehicle exclusion.
+The camera centre comes from the clip matrix. The held model position
+falls back to shoulder height. The game decides actual bullet penetration.
+The mocked physics test verifies selection and trace routing, not materials.
+Check glass, low cover, camera response and frame cost on hardware.
+Check saves and settings before and after installation.

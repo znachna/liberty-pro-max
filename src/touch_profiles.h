@@ -40,7 +40,66 @@ inline Layout VehicleRole(uint32_t model,bool driver,bool heli,bool bike,bool tr
                    "tropic","tuga","tug","blade","floater","smuggler"})) return Boat;
   return Road;
 }
+struct TargetState {
+  uint32_t id=noHandle;
+  bool hostile=false, manual=false, blocked=false, hit=false;
+};
+
+// One physical press, independent of weapon cadence and trigger pulses.
+// A temporarily occluded target is still alive. A lost one ends the burst.
+struct Burst {
+  enum Intent { Unknown, Threats, Open, Stopped } intent=Unknown;
+  double linger=0;
+  uint32_t previous=noHandle;
+  bool allow(double now,bool pressed,TargetState t) {
+    if (!pressed) { intent=Unknown; previous=noHandle; return false; }
+    if (t.id!=noHandle && t.id!=previous && t.manual && !t.hostile) {
+      intent=Open;
+      linger=0;
+    }
+    if (t.id==previous && intent==Threats && previous!=noHandle) t.hostile=true;
+    previous=t.id;
+    if (intent==Stopped) return false;
+    if (intent==Unknown && t.id!=noHandle) intent=t.hostile ? Threats : Open;
+    if (intent==Threats && (t.id==noHandle || !t.hostile)) {
+      intent=Stopped;
+      linger=now+.7;
+      return false;
+    }
+    return !t.blocked;
+  }
+};
+struct SoftPull {
+  uint32_t id=noHandle;
+  double since=0, detachedUntil=0, adjustedUntil=0;
+  Stick sample(double now,Stick pan,ScreenPoint error,float aspect,TargetState t,bool scope) {
+    const double r=std::hypot(error.x*aspect,error.y);
+    const double drag=std::hypot(pan.x,pan.y);
+    if (drag>.82) detachedUntil=now+.24;
+    if (t.id==noHandle || t.blocked || !std::isfinite(r) ||
+        (r>=.07 && !t.manual) || now<detachedUntil) {
+      id=noHandle;
+      return pan;
+    }
+    if (id!=t.id) { since=now; id=t.id; adjustedUntil=0; }
+    const double ramp=std::clamp((now-since)/.15,0.,1.);
+    const double slow=1.-(scope?.16:.35)*ramp;
+    if (scope || drag>0) {
+      // Reduce speed above the controller dead zone. Never oppose a drag.
+      const double gain=drag>.27 ? (.27+(drag-.27)*slow)/drag : 1.;
+      if (drag>0) adjustedUntil=now+.25;
+      return {pan.x*gain,pan.y*gain};
+    }
+    if (now<adjustedUntil) return pan;
+    auto nudge=[&](double d) {
+      return std::abs(d)<.004 || ramp==0 ? 0. :
+          std::copysign(.27+.45*std::min(1.,std::abs(d)/.07)*ramp,d);
+    };
+    return {nudge(error.x*aspect),nudge(error.y)};
+  }
+};
 struct FootFocus {
+  TargetState state{};
   bool visible=false;
   ScreenPoint point{}, error{};
   Zone part=Zone::Torso;
@@ -169,7 +228,7 @@ struct AimOrder {
   bool car=false;
   float angle=0,aspect=1;
   bool acquired=false;
-  bool fromFire=false;
+  bool fromFire=false,manual=false,threatsOnly=false;
   unsigned turningFrames=0;
   ScreenPoint point{};
   Zone part=Zone::Torso;
@@ -183,6 +242,7 @@ struct Guide {
   uint32_t target=noHandle;
   bool car=false;
   Zone part=Zone::Torso;
+  TargetState state{};
 };
 class Chase {
   std::mutex m;
@@ -193,6 +253,7 @@ class Chase {
     std::lock_guard lock(m);
     next.serial=order.serial+1;
     next.fromFire=next.kind==AimOrder::Fire;
+    next.manual=next.kind==AimOrder::Tap;
     order=next;
     result={};
   }
@@ -225,6 +286,8 @@ class Chase {
     order.target=g.target;
     order.car=g.car;
     order.part=g.part;
+    order.manual=g.state.manual;
+    order.threatsOnly=g.state.hostile;
   }
 };
 inline Chase chase;

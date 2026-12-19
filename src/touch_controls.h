@@ -17,6 +17,9 @@ inline bool HideControls(bool screen, bool menu, bool inGame) {
 }
 // 0112D778 is the game result used by the busted music, not the wanted level.
 constexpr bool Busted(uint32_t result) { return result==2; }
+inline std::atomic<bool> softCover{false}, protectedBurst{false}, touchAssist{false};
+inline std::atomic<bool> openBurst{false}, switchAfterKill{true};
+inline std::atomic<float> touchAspect{1.5f};
 inline std::atomic<bool> meleeHeld{false};
 inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};

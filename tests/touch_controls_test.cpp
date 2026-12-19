@@ -410,6 +410,37 @@ int main() {
   pedal.move(key,Gas,true,true);
   pedal.move(key,Brake,true,true); CHECK(key==Brake && !pedal.sample(true));
   pedal.move(key,DriveBy,true,true); CHECK(!pedal.sample(true));
+  {
+    const TargetState enemy{256,true},civilian{512},picked{512,false,true};
+    auto hidden=enemy;
+    hidden.blocked=true;
+    Burst burst;
+    CHECK(burst.allow(0,true,enemy));
+    CHECK(!burst.allow(.05,true,hidden) && !burst.allow(1,true,hidden));
+    CHECK(burst.allow(1.5,true,enemy));
+    CHECK(!burst.allow(2,true,{}));
+    CHECK(!burst.allow(2.1,true,civilian) && !burst.allow(2.2,true,enemy));
+    CHECK(std::abs(burst.linger-2.7)<.001);
+    CHECK(!burst.allow(3,false,{}));
+    CHECK(burst.allow(3.1,true,civilian));
+    CHECK(burst.allow(3.2,true,enemy) && burst.allow(3.3,true,civilian));
+    burst={};
+    CHECK(burst.allow(4,true,enemy));
+    CHECK(burst.allow(4.2,true,picked) && burst.allow(4.3,true,civilian));
+    burst={};
+    CHECK(burst.allow(5,true,enemy) && !burst.allow(5.1,true,civilian));
+    SoftPull pull;
+    CHECK(!pull.sample(0,{},{.03,0},1.5,enemy,false).x);
+    CHECK(pull.sample(.16,{},{.03,0},1.5,enemy,false).x>0);
+    CHECK(!pull.sample(.17,{},{.03,0},1.5,enemy,true).x);
+    const auto slow=pull.sample(.18,{-.6,0},{.03,0},1.5,enemy,false);
+    CHECK(slow.x>-.6 && slow.x<0);
+    CHECK(!pull.sample(.25,{},{.03,0},1.5,enemy,false).x);
+    CHECK(pull.sample(.5,{1,0},{.03,0},1.5,enemy,false).x==1);
+    CHECK(!pull.sample(.6,{},{.03,0},1.5,enemy,false).x);
+    CHECK(!pull.sample(1,{},{.08,0},1.5,enemy,false).x);
+    CHECK(!pull.sample(1.1,{},{.03,0},1.5,hidden,false).x);
+  }
   Chase lock;
   lock.issue(AimOrder{AimOrder::Fire});
   auto automatic=lock.read();

@@ -116,7 +116,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   thrown items, in multiplayer, or as a passenger.
 - In a helicopter use the left stick for tilt. Move the right control
   vertically for lift and horizontally for yaw. Armed models have separate
-  weapon buttons. The pilot gets a target indicator only.
+  weapon buttons. Target helps turn the pilot camera. You still control
+  aircraft heading, tilt, lift and fixed weapons.
 - Hold the taxi action near a cab for passenger entry. Expand **…** for
   normal Y. The transit layout exposes direction and confirmation keys.
   When swimming, use the left stick, Swim, Climb and the nearby boarding
@@ -162,12 +163,22 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   to pick a region, or swipe up or down on Aim to move one region at a
   time. Automatic switches return to the torso. The marker shows the
   requested point. Pose, cover, camera motion and weapon spread can affect
-  the actual shot. With touch auto-aim enabled, tapping
-  someone explicitly or centring the crosshair on them takes precedence.
-  Automatic selection prefers the nearest character marked as an enemy
-  or targeting the player, then the nearest eligible person in range,
-  even outside the camera view. In the new profile, touch retries
-  after a kill only consider threats.
+  the actual shot. A direct tap overrides automatic selection. A bystander
+  crossing the reticle does not override a threat. An attacker targeting
+  you ranks first, then marked enemies and police during a wanted level.
+  Range, obstructions and eligible firing directions still matter.
+- Hold Fire on enemies to keep firing while there are exposed targets.
+  If your target ducks, the assist checks exposed body regions and looks
+  for another clear enemy. With only a hidden enemy left, keep holding
+  to resume when they appear. When the last target is lost the burst
+  stops. Release and press again to start a new burst. Starting on a
+  neutral or explicitly tapping one allows neutral follow-ups.
+- In cover, aim first for gentle attraction near the sight. Drag to
+  correct and flick away to detach. Blind fire stays manual. A scope
+  gets only slight drag slowdown. The target ring shrinks near alignment.
+  White tracks, green means aligned with a clear estimated path, orange
+  means obstructed. A brief red flash requires both a health or armour
+  decrease and last damage attributed to the player.
   Tap a visible person to select them without firing. Tap empty space
   to leave aim, or drag to look around.
   Fire alone can also aim for you.
@@ -185,7 +196,7 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
 - **Extras** also contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot
   in single player with ordinary firearms. The game chooses eligible
-  targets. Scoped, heavy and thrown weapons do not use this aim assist.
+  targets. Scoped, heavy and thrown weapons do not use hard lock-on.
 
 ## iPhone (experimental)
 

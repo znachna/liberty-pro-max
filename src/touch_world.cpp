@@ -10,6 +10,7 @@
 #include "option.h"
 
 namespace recomp::gen {
+static bool AimPoint(const Ctx&,uint32_t,uint32_t,touch::Zone,touch::ScreenPoint&,touch::TargetState&);
 namespace {
 using namespace touch;
 using hook::Bits;
@@ -145,9 +146,15 @@ bool Current(uint32_t player, const Entity& e) {
 
 // SET_CHAR_AS_ENEMY (00B458D0 -> 00B40290) and the same weapon
 // target slot used by the player. Fighting someone else isn't enough.
-bool Threat(uint32_t player,uint32_t ped) {
-  return (Rd32(ped+0x264)&0x80000)!=0 || Rd32(ped+0x3A8)==player;
+thread_local bool pursued=false;
+int Danger(uint32_t player,uint32_t ped) {
+  if (Rd32(ped+0x3A8)==player) return 2;
+  if (Rd32(ped+0x264)&0x80000) return 1;
+  // GET_PED_TYPE at 00B3FD70. Uninvolved police stay neutral without stars.
+  const auto info=Rd32(ped+0x21C);
+  return pursued && info && Rd32(info+0x12C)==3 ? 1 : 0;
 }
+bool Threat(uint32_t player,uint32_t ped) { return Danger(player,ped)>0; }
 
 constexpr float fightRange=6.f, retainRange=7.5f;
 
@@ -207,6 +214,67 @@ float PersonHit(const TouchViewMatrix& camera,WorldPoint pos,bool seated,ScreenP
   return BodyHit(p,bottom,top,aspect);
 }
 
+// Solve clip X=Y=W=0 for the camera centre using the same projection as taps.
+std::optional<WorldPoint> Eye(const TouchViewMatrix& v,WorldPoint origin) {
+  double a[3][4]{};
+  for (int i=0;i<3;++i)
+    for (int j=0;j<4;++j) a[i][j]=v.m[j][i==2?3:i];
+  for (int i=0;i<3;++i) {
+    for (int j=i+1;j<3;++j)
+      if (std::abs(a[j][i])>std::abs(a[i][i])) std::swap(a[j],a[i]);
+    if (!(std::abs(a[i][i])>1e-6)) return {};
+    const auto divisor=a[i][i];
+    for (auto& x:a[i]) x/=divisor;
+    for (int j=0;j<3;++j) if (i!=j) {
+      const auto k=a[j][i];
+      for (int n=0;n<4;++n) a[j][n]-=k*a[i][n];
+    }
+  }
+  WorldPoint eye{float(-a[0][3]),float(-a[1][3]),float(-a[2][3])};
+  if (Distance2(eye,origin)<2500) return eye;
+  return {};
+}
+
+// Match 00A5BCAE: one aligned 0x60-byte result. Ignore our own vehicle.
+// Use the engine's glass/see-through filters. Never call from UIKit.
+bool ClearRay(const Ctx& live,WorldPoint from,WorldPoint to,uint32_t own) {
+  if (!(Distance2(from,to)<1100.f*1100.f)) return false;
+  if (!Rd32(0x01275AA8) || !Rd32(0x018CB290)) return false;
+  Ctx c=live;
+  const uint32_t base=(uint32_t(c.esp)-192u)&~15u;
+  c.esp=base;
+  auto put=[](uint32_t at,WorldPoint p) {
+    Wr32(at,Bits(p.x)); Wr32(at+4,Bits(p.y)); Wr32(at+8,Bits(p.z)); Wr32(at+12,0);
+  };
+  put(base,from); put(base+16,to);
+  Wr32(base+32,own);
+  for (unsigned off=48;off<144;off+=4) Wr32(base+off,0);
+  return uint32_t(CallGuest(c,0x0092A400,{base,base+16,base+32,base+48,0x8E,1,own?1u:0u,2,4}))==0;
+}
+
+struct Sight {
+  WorldPoint muzzle;
+  std::optional<WorldPoint> eye;
+  uint32_t own;
+  Sight(uint32_t player,const TouchViewMatrix& view) {
+    const auto origin=EntityPosition(player);
+    eye=Eye(view,origin);
+    own=(Rd8(player+0x26C)&4) ? Rd32(player+0xB40) : 0;
+    if (PoolHandle(carPool,own)==noHandle) own=0;
+    muzzle=origin;
+    muzzle.z+=own ? .35f : .55f;
+    // Use the held object's transform when it belongs to this pose.
+    const auto object=Rd32(player+0x2DC);
+    if (object && Rd32(object) && (Rd32(object+0x28)&0x3C0)==0x100 && Rd32(object+0x20)) {
+      const auto point=EntityPosition(object);
+      if (Distance2(origin,point)<3.24f) muzzle=point;
+    }
+  }
+  bool clear(const Ctx& c,WorldPoint p) const {
+    return ClearRay(c,muzzle,p,own) && (!eye || ClearRay(c,*eye,p,own));
+  }
+};
+
 struct Candidate { Entity entity; float distance, score; int priority; Zone part; };
 
 // 00999DB6 checks eligibility and range before scoring by angle. Reuse
@@ -245,8 +313,8 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
         priority=attacking ? 0 : 1;
       } else {
         const bool threat=Threat(player,ped.addr);
-        if (retry && !threat && rolesEnabled.load()) return;
-        priority=threat ? 1 : seat.driver ? 2 : 3;
+        if (((retry && !openBurst.load()) || protectedBurst.load()) && !threat) return;
+        priority=threat ? 2-Danger(player,ped.addr) : seat.driver ? 3 : 4;
       }
     }
     if (tap || center) {
@@ -261,7 +329,7 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
           priority=Threat(player,ped.addr) ? 1 : 2;
           part=Zone::Torso;
         }
-      } else if (hit>=0 && hit<=.014f*.014f) priority=0;
+      } else if (hit>=0 && hit<=.014f*.014f && priority>1) priority=2;
     }
     list.push_back({ped,d,score,priority,part});
   });
@@ -269,7 +337,11 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     if (a.priority!=b.priority) return a.priority<b.priority;
     return a.score==b.score ? a.distance<b.distance : a.score<b.score;
   });
+  int attempts=0;
   for (const auto& candidate : list) {
+    if (++attempts>8) break;
+    if (!tap && !melee && wanted==noHandle && list.front().priority<=1 &&
+        candidate.priority>1) break;
     if (!Current(player,candidate.entity)) continue;
     const auto p = candidate.entity.addr;
     if (tap) {
@@ -288,12 +360,19 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     c.ecx = player+0xE7C;
     if (uint8_t(CallGuest(c,0x00999010,{p,0,0})) ||
         !Current(player,candidate.entity)) continue;
+    if (!melee) {
+      ScreenPoint point{};
+      TargetState state{};
+      if (!AimPoint(c,player,candidate.entity.handle,candidate.part,point,state) || state.blocked) continue;
+    }
     if (handle) *handle=candidate.entity.handle;
     return p;
   }
   return 0;
 }
 } // namespace
+
+void TouchPursuit(bool value) { pursued=value; }
 
 // 0089E3B0 stores the HUD count immediately after the pointer table.
 uint32_t TouchHudItem(uint32_t id) {
@@ -424,12 +503,14 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
         }
       }
     } else if (!follow) {
+      if (request.threatsOnly && !threat) return;
       score=std::abs(error)*40+std::sqrt(d);
-      if (threat) score-=150.f;
-      if (firing && deliberate && !seat.car.addr) score-=300.f;
+      if (threat) score-=200.f*Danger(player,e.addr);
+      else if (firing && deliberate && !seat.car.addr) score-=100.f;
     }
     Guide guide{};
     guide.active=true;
+    guide.state={e.handle,threat,tap || request.manual};
     guide.visible=visible;
     guide.point=pixel;
     guide.target=e.handle;
@@ -456,15 +537,15 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
 
 // Query only a validated final target. The script wrapper at 00B4A760
 // passes six arguments to 00B42060, including an output vector.
-static bool AimPoint(const Ctx& live,uint32_t player,uint32_t handle,Zone zone,ScreenPoint& point) {
-  if (!player || handle==noHandle || Rd8(0x018CB4D5)) return false;
+static bool AimPoint(const Ctx& live,uint32_t player,uint32_t handle,Zone zone,ScreenPoint& point,TargetState& state) {
+  if (!player || !Rd32(player+0x20) || handle==noHandle || Rd8(0x018CB4D5)) return false;
   Entity ped{};
   Walk(pedPool,[&](const Entity& e){ if (Current(player,e)) ped=e; },handle);
   if (!ped.addr) return false;
   const bool seated=(Rd8(ped.addr+0x26C)&4)!=0;
-  WorldPoint aim=ped.pos;
-  aim.z+=zone==Zone::Head ? (seated ? .55f : .74f) :
-         zone==Zone::Legs ? (seated ? -.18f : -.44f) : (seated ? .18f : .24f);
+  WorldPoint head=ped.pos,pelvis=ped.pos;
+  head.z+=seated ? .55f : .74f;
+  pelvis.z-=seated ? .04f : .12f;
   if (Rd32(ped.addr+0x100)) {
     Ctx c=live;
     const auto out=(uint32_t(c.esp)-32u)&~15u;
@@ -474,26 +555,56 @@ static bool AimPoint(const Ctx& live,uint32_t player,uint32_t handle,Zone zone,S
       CallGuest(c,0x00B42060,{handle,id,0,0,0,out});
       return WorldPoint{hook::RdF32(out),hook::RdF32(out+4),hook::RdF32(out+8)};
     };
-    const auto head=bone(0x4B5);
+    const auto skull=bone(0x4B5);
     if (!Current(player,ped)) return false;
-    const auto pelvis=bone(0x1A1);
+    const auto hips=bone(0x1A1);
     if (!Current(player,ped)) return false;
-    const float span=Distance2(head,pelvis);
-    if (span>.06f && span<1.5f && Distance2(head,ped.pos)<3.f &&
-        Distance2(pelvis,ped.pos)<2.f) {
-      const float t=zone==Zone::Head ? 1.f : zone==Zone::Torso ? .43f : 0.f;
-      aim={pelvis.x+t*(head.x-pelvis.x),pelvis.y+t*(head.y-pelvis.y),
-           pelvis.z+t*(head.z-pelvis.z)};
-      if (zone==Zone::Legs) aim.z-=seated ? .14f : .38f;
+    const float span=Distance2(skull,hips);
+    if (span>.06f && span<1.5f && Distance2(skull,ped.pos)<3.f && Distance2(hips,ped.pos)<2.f) {
+      head=skull;
+      pelvis=hips;
     }
   }
-  return TouchViewMatrix{}.project(aim,point);
+  const TouchViewMatrix camera;
+  const Sight sight(player,camera);
+  state.id=handle;
+  state.hostile=Threat(player,ped.addr);
+  auto at=[&](float k) {
+    return WorldPoint{pelvis.x+k*(head.x-pelvis.x),pelvis.y+k*(head.y-pelvis.y),
+                      pelvis.z+k*(head.z-pelvis.z)};
+  };
+  auto chest=at(.43f),left=at(.68f),right=left,belly=at(.2f),legs=pelvis;
+  legs.z-=seated ? .14f : .38f;
+  const auto m=Rd32(ped.addr+0x20);
+  left.x-=.18f*hook::RdF32(m); left.y-=.18f*hook::RdF32(m+4);
+  right.x+=.18f*hook::RdF32(m); right.y+=.18f*hook::RdF32(m+4);
+  std::array<WorldPoint,6> sites{chest,head,left,right,belly,legs};
+  if (zone==Zone::Head) std::swap(sites[0],sites[1]);
+  if (zone==Zone::Legs) std::swap(sites[0],sites[5]);
+  state.blocked=true;
+  point={-1,-1};
+  bool projected=false;
+  for (auto p:sites) {
+    ScreenPoint px;
+    const bool onScreen=camera.project(p,px);
+    if (onScreen && !projected) { point=px; projected=true; }
+    if (!Current(player,ped)) return false;
+    if (!sight.clear(live,p)) continue;
+    if (!Current(player,ped)) return false;
+    if (onScreen || !projected) {
+      state.blocked=false;
+      if (onScreen) point=px;
+      break;
+    }
+  }
+  return Current(player,ped);
 }
 
 bool TouchRefineGuide(const Ctx& c,uint32_t player,const AimOrder& request,Guide& guide) {
-  if (guide.car || !guide.visible) return true;
+  if (guide.car) return false;
   ScreenPoint point;
-  if (!AimPoint(c,player,guide.target,guide.part,point)) return false;
+  if (!AimPoint(c,player,guide.target,guide.part,point,guide.state)) return false;
+  if (!guide.visible || point.x<0) { guide.visible=false; return true; }
   const auto sight=request.reticle.value_or(ScreenPoint{.5f,.5f});
   guide.point=point;
   guide.yaw=(point.x-sight.x)*request.aspect;
@@ -504,15 +615,85 @@ bool TouchRefineGuide(const Ctx& c,uint32_t player,const AimOrder& request,Guide
 FootFocus TouchFootFocus(const Ctx& c,uint32_t player,bool gun) {
   FootFocus out{};
   if (!player || !overlayActive.load() || loading.load() || Rd8(0x018CB4D5)) return out;
-  const auto target=PoolHandle(pedPool,Rd32(player+0x3A8));
+  const auto native=PoolHandle(pedPool,Rd32(player+0x3A8));
+  const auto last=gun ? world.remember(native) : native;
+  const auto target=native==noHandle && protectedBurst.load() ? last : native;
   if (target==noHandle) return out;
   out.part=gun ? world.zoneFor(target) : Zone::Torso;
-  out.visible=AimPoint(c,player,target,out.part,out.point);
+  out.state.manual=world.deliberate()==target;
+  if (!AimPoint(c,player,target,out.part,out.point,out.state)) return {};
+  // Losing the native lock during occlusion is not a kill. Keep the trigger
+  // up until the weapon callback can safely reacquire a living target.
+  if (native==noHandle) out.state.blocked=true;
+  out.visible=out.point.x>=0;
   if (out.visible) {
     const auto sight=TouchDriveSight().value_or(ScreenPoint{.5f,.5f});
     out.error={out.point.x-sight.x,out.point.y-sight.y};
   }
   return out;
+}
+
+// Free aim never assigns a CPed target. Only pull near the native crosshair.
+// Keep a short list so crowded junctions cannot generate unbounded ray tests.
+FootFocus TouchSoftFocus(const Ctx& c,uint32_t player,bool scope) {
+  if (!player || !overlayActive.load() || loading.load() || Rd8(0x018CB4D5)) return {};
+  const auto origin=EntityPosition(player);
+  const auto slot=Rd32(player+0x2C8);
+  if (slot<2 || slot>6) return {};
+  const auto type=Rd32(player+0x2B0+12*(slot+5));
+  if (type>=0x3c) return {};
+  const auto range=hook::RdF32(0x0124A600+type*0x110+0x14);
+  if (!(range>0 && range<=1000)) return {};
+  const TouchViewMatrix camera;
+  const auto sight=TouchDriveSight().value_or(ScreenPoint{.5f,.5f});
+  const float aspect=touchAspect.load();
+  uint32_t pending=noHandle;
+  if (!scope) world.takeTarget(pending);
+  const auto manual=scope ? noHandle : world.deliberate();
+  static uint32_t held=noHandle, lastSeen=0;
+  const uint32_t now=Rd32(0x010FCB6C);
+  if (now-lastSeen>350 || pending!=noHandle) held=noHandle;
+  std::vector<Candidate> list;
+  Walk(pedPool,[&](const Entity& e){
+    if (!Current(player,e) || !(Distance2(origin,e.pos)<=range*range)) return;
+    auto p=e.pos;
+    p.z+=.24f;
+    ScreenPoint s;
+    if (!camera.project(p,s)) return;
+    const float dx=(s.x-sight.x)*aspect;
+    const float dy=std::max(0.f,std::abs(s.y-sight.y)-.3f/std::sqrt(std::max(1.f,Distance2(origin,p))));
+    const float r=std::hypot(dx,dy);
+    const bool picked=manual==e.handle;
+    if (r>.07f && !picked && e.handle!=held) return;
+    if (r>.11f && !picked) return;
+    if (!picked && protectedBurst.load() && !Threat(player,e.addr)) return;
+    list.push_back({e,0,r,picked ? -2 : e.handle==held && Threat(player,e.addr) ? -1 :
+                         2-Danger(player,e.addr),Zone::Torso});
+  });
+  std::sort(list.begin(),list.end(),[](const auto& a,const auto& b){
+    return a.priority!=b.priority ? a.priority<b.priority : a.score<b.score;
+  });
+  FootFocus occluded{};
+  int probes=0;
+  for (const auto& entry:list) {
+    if (++probes>5 || (entry.priority==2 && list.front().priority<2)) break;
+    FootFocus g{};
+    const auto h=entry.entity.handle;
+    g.part=scope ? Zone::Torso : world.preferredZone(h);
+    g.state.manual=h==manual;
+    if (!AimPoint(c,player,h,g.part,g.point,g.state) || g.point.x<0) continue;
+    g.visible=true;
+    g.error={g.point.x-sight.x,g.point.y-sight.y};
+    if (g.state.blocked) {
+      if (!occluded.visible) occluded=g;
+      continue;
+    }
+    if (!scope) world.zoneFor(h);
+    held=h; lastSeen=now;
+    return g;
+  }
+  if (!scope && occluded.visible) world.zoneFor(occluded.state.id);
+  return occluded;
 }
 
 // Same CPedWeapons slot lookup as 0099A918. The held model at +2DC
@@ -611,14 +792,31 @@ void GtaivTouchMelee(const Ctx& live,uint32_t player) {
 
 void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry) {
   uint32_t handle = touch::noHandle;
-  if (!touch::world.takeTarget(handle) && !retry) return;
+  const bool fresh=touch::world.takeTarget(handle);
+  if (!fresh && !retry && !touch::touchAssist.load()) return;
   Ctx c = live;
   c.esp = (uint32_t(c.esp)-32u)&~15u;
   if (!player || !touch::overlayActive.load() || touch::loading.load() ||
       Rd8(0x018CB06C) || Rd8(0x010FC63F) || Rd8(player+0x26C)&4) return;
+  static uint32_t scanAt=0;
+  const auto now=Rd32(0x010FCB6C);
+  if (!fresh && !retry) {
+    if (int32_t(now-scanAt)<0 && scanAt-now<200) return;
+    scanAt=now+95;
+    const auto focus=TouchFootFocus(live,player,true);
+    if (focus.state.id==noHandle && !switchAfterKill.load()) return;
+    if (focus.state.id!=noHandle && !focus.state.blocked &&
+        (focus.state.hostile || focus.state.manual || openBurst.load())) return;
+    // A clear hostile can replace a blocked lock. Never jump from a
+    // temporarily hidden enemy to the civilian under the crosshair.
+    retry=true;
+  }
   const uint32_t target = Choose(c,player,handle,nullptr,nullptr,retry);
   if (handle!=touch::noHandle && !target)
     std::fprintf(stderr,"touch: tapped target no longer eligible\n");
-  if (target) SetTouchTarget(c,player,target);
+  if (target && SetTouchTarget(c,player,target)) {
+    const auto previous=world.deliberate();
+    if (previous!=PoolHandle(pedPool,target)) world.releaseChoice(previous);
+  }
 }
 } // namespace recomp::gen

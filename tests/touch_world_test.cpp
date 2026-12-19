@@ -10,6 +10,8 @@ namespace recomp {
 namespace gen {
 touch::Equipment GtaivTouchEquipment(uint32_t);
 bool TouchVehicleExists(uint32_t);
+void TouchPursuit(bool);
+touch::FootFocus TouchSoftFocus(const Ctx&,uint32_t,bool);
 bool TouchRefineGuide(const Ctx&,uint32_t,const touch::AimOrder&,touch::Guide&);
 touch::FootFocus TouchFootFocus(const Ctx&,uint32_t,bool);
 touch::Candidates TouchCandidates(uint32_t,const touch::AimOrder&);
@@ -24,7 +26,8 @@ void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
 constexpr uint32_t player=0x40000, behind=0x42000, front=0x44000, car=0x60000;
 constexpr uint32_t view=0x80000, info=0x0124A600, tags=0x30000;
 static uint32_t blocked, denied, invalidate;
-static int queries;
+static int queries,rays;
+static bool wall=false,slit=false;
 static bool driveable=true;
 static int errors;
 #define CHECK(expr) do { if (!(expr)) { ++errors; std::fprintf(stderr,"%d: %s\n",__LINE__,#expr); } } while (0)
@@ -32,6 +35,14 @@ static uint32_t bits(float v) { return std::bit_cast<uint32_t>(v); }
 uint64_t TouchWorldCall(Ctx& c, gaddr address, std::initializer_list<uint64_t> args) {
   const auto a=args.begin();
   switch (address) {
+    case 0x0092A400: {
+      ++rays;
+      CHECK(args.size()==9 && a[4]==0x8E && a[5]==1 && a[7]==2 && a[8]==4);
+      CHECK(!(a[0]&15) && !(a[3]&15) && Rd32(a[3])==0);
+      const auto y=std::bit_cast<float>(Rd32(a[1]+4));
+      const auto z=std::bit_cast<float>(Rd32(a[1]+8));
+      return (wall && y>0) || (slit && z<.6f);
+    }
     case 0x00B42060:
       CHECK(args.size()==6 && a[0]==512 && (a[1]==0x4B5 || a[1]==0x1A1));
       Wr32(a[5],Rd32(front+0x1830));
@@ -80,6 +91,8 @@ int main() {
   c.esp=0x20000;
   touch::overlayActive=true;
   touch::loading=false;
+  Wr32(0x01275AA8,1);
+  Wr32(0x018CB290,1);
   Wr32(player+0xE7C,player);
   pool(0x018CB03C,0x31000,player,tags,3);
   pool(0x01252CD0,0x32000,car,tags+16,1);
@@ -252,7 +265,11 @@ int main() {
       order.point={.5625f,.466f};
       auto head=pick();
       CHECK(head.target==512 && head.part==touch::Zone::Head);
-      CHECK(TouchRefineGuide(c,player,order,head) && std::abs(head.point.y-.455f)<.001f);
+      wall=true;
+      CHECK(TouchRefineGuide(c,player,order,head) && head.state.blocked);
+      wall=false;
+      CHECK(TouchRefineGuide(c,player,order,head) && !head.state.blocked &&
+            std::abs(head.point.y-.455f)<.001f);
       const auto torso=TouchFootFocus(c,player,true);
       CHECK(torso.visible && torso.point.y>head.point.y);
       world.stepZone(1);
@@ -296,7 +313,7 @@ int main() {
   };
   CHECK(nearest()==behind);
   // Marked enemies and people actively targeting the player outrank
-  // bystanders. A deliberate centre hit wins until an automatic retry.
+  // bystanders, including a bystander directly under the crosshair.
   Wr32(front+0x264,0x80000);
   CHECK(nearest()==front);
   Wr32(front+0x264,0);
@@ -305,14 +322,49 @@ int main() {
   Wr32(front+0x3A8,0);
   Wr32(behind+0x264,0x80000);
   Wr32(front+0x1830,0);
+  CHECK(nearest()==behind);
+  Wr32(front+0x3A8,player);
   CHECK(nearest()==front);
+  wall=true;
+  CHECK(nearest()==behind);
+  wall=false;
+  slit=true;
+  CHECK(nearest()==front && rays>0);
+  const auto exposed=TouchFootFocus(c,player,true);
+  CHECK(exposed.visible && !exposed.state.blocked && exposed.point.y<.46f);
+  slit=false;
+  CHECK(TouchFootFocus(c,player,true).point.y>exposed.point.y);
+  CHECK(TouchSoftFocus(c,player,false).state.id==512);
+  wall=true;
+  CHECK(TouchSoftFocus(c,player,false).state.blocked);
+  touch::protectedBurst=true;
+  Wr32(player+0x3A8,0);
+  CHECK(TouchFootFocus(c,player,true).state.blocked);
+  touch::protectedBurst=false;
+  wall=false;
+  world.clear();
+  Wr32(front+0x3A8,0);
   GtaivTouchAcquire(c,player,true);
   CHECK(Rd32(player+0x3A8)==behind);
   Wr32(front+0x1830,bits(3.2f));
   Wr32(behind+0x264,0);
+  Wr32(front+0x21C,0xa0000);
+  Wr32(0xa0000+0x12C,3);
+  TouchPursuit(true);
+  CHECK(nearest()==front);
+  TouchPursuit(false);
+  CHECK(nearest()==behind);
+  Wr32(front+0x21C,0);
   Wr32(player+0x3A8,0);
   GtaivTouchAcquire(c,player,true);
   CHECK(Rd32(player+0x3A8)==0); // no bystander after a kill
+  touch::openBurst=true;
+  GtaivTouchAcquire(c,player,true);
+  CHECK(Rd32(player+0x3A8)==behind);
+  touch::openBurst=false;
+  touch::protectedBurst=true;
+  CHECK(nearest()==0);
+  touch::protectedBurst=false;
   blocked=behind;
   CHECK(nearest()==front);
   denied=front;

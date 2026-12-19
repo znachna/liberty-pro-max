@@ -49,6 +49,8 @@ touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
 bool TouchCanKick(uint32_t player);
+void TouchPursuit(bool);
+touch::FootFocus TouchSoftFocus(const Ctx&,uint32_t,bool);
 touch::FootFocus TouchFootFocus(const Ctx&,uint32_t,bool);
 bool TouchRefineGuide(const Ctx&,uint32_t,const touch::AimOrder&,touch::Guide&);
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
@@ -157,6 +159,22 @@ void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& f
   if (Rd8(0x018CB4D5)) flags|=NoAssist;
 }
 
+void TouchHit(Ctx& c,uint32_t base,uint32_t ped,touch::TargetState& state) {
+  static uint32_t last=touch::noHandle,hp=0,hitAt=0;
+  if (!ped || state.id==touch::noHandle || Rd8(0x018CB4D5) ||
+      !uint8_t(Native(c,base,0x46531797,{state.id}))) {
+    last=touch::noHandle;
+    return;
+  }
+  const uint32_t current=TouchOut(c,base,0x4B6C2256,state.id)+TouchOut(c,base,0x3C756E54,state.id);
+  const auto now=Rd32(0x010FCB6C);
+  if (last!=state.id) hitAt=0;
+  else if (current<hp && uint8_t(Native(c,base,0x1DD624A0,{state.id,ped,0}))) hitAt=now;
+  state.hit=hitAt && now-hitAt<125;
+  last=state.id;
+  hp=current;
+}
+
 void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::Context& ctx,uint32_t flags) {
   using namespace touch;
   auto request=chase.read();
@@ -165,36 +183,47 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
   if ((flags&CanAct) && CombatRole(ctx.layout,flags) && !(flags&NoAssist) &&
       request.vehicle==ctx.vehicle && !ctx.phone && !Rd8(0x018CB4D5)) {
     if (Chasing(ctx.layout)) request.reticle=TouchDriveSight();
-    for (auto candidate:TouchCandidates(player,request)) {
-      auto g=candidate.guide;
-      if (!g.active) break;
-      // Keep a person handle even when the gesture landed on the body of
-      // an occupied car. The lock follows the driver instead of the chassis.
-      uint32_t other=g.target;
-      if (g.car) {
-        if (!TouchVehicleExists(other)) continue;
-        other=TouchOut(c,base,0x22457083,other);
-        if (!other) continue;
-        if (Chasing(ctx.layout)) {
-          g.target=other;
+    auto search=[&](const AimOrder& query) {
+      bool threatOnly=query.threatsOnly;
+      for (auto candidate:TouchCandidates(player,query)) {
+        auto g=candidate.guide;
+        if (!g.active) break;
+        if (g.car) {
+          if (!TouchVehicleExists(g.target)) continue;
+          g.target=TouchOut(c,base,0x22457083,g.target);
+          if (!g.target) continue;
           g.car=false;
           g.part=Zone::Torso;
         }
+        const auto other=g.target;
+        if (other==ped || !uint8_t(Native(c,base,0x46531797,{other})) ||
+            uint8_t(Native(c,base,0x6A6B4F18,{other})) ||
+            uint8_t(Native(c,base,0x7D037B40,{other,ctx.vehicle}))) continue;
+        if (!g.visible && (query.fromFire || query.acquired || query.turningFrames>=120)) continue;
+        if (!TouchRefineGuide(c,player,query,g)) continue;
+        if (threatOnly && !g.state.hostile && !g.state.manual) continue;
+        if (g.state.blocked) {
+          if (!best.active) best=g;
+          threatOnly|=g.state.hostile;
+          if (g.state.manual && !g.state.hostile) return;
+          continue;
+        }
+        g.aligned=AimAligned(g.yaw,g.pitch,g.visible,true);
+        best=g;
+        return;
       }
-      if (other==ped || !uint8_t(Native(c,base,0x46531797,{other})) ||
-          uint8_t(Native(c,base,0x6A6B4F18,{other})) ||
-          uint8_t(Native(c,base,0x7D037B40,{other,ctx.vehicle}))) continue;
-      // 00B45F30 invokes a camera helper that faulted during rendering
-      // on iPad. The candidate already has a validated clip projection.
-      if (!g.visible && (request.fromFire || request.acquired || request.turningFrames>=120)) continue;
-      if (Chasing(ctx.layout) && !TouchRefineGuide(c,player,request,g)) continue;
-      // Perception is not the same as projection. A missed perception
-      // check blocks the combined trigger, not a deliberate camera lock.
-      const bool seen=g.visible && uint8_t(Native(c,base,0x1ADD68E8,{ped,other}));
-      g.aligned=AimAligned(g.yaw,g.pitch,g.visible,seen);
-      best=g;
-      break;
+    };
+    search(request);
+    if (request.kind==AimOrder::Follow && ((!best.active && switchAfterKill.load()) || best.state.blocked) &&
+        (request.threatsOnly || request.fromFire || protectedBurst.load())) {
+      auto next=request;
+      next.kind=request.fromFire ? AimOrder::Fire : AimOrder::View;
+      next.manual=next.car=false;
+      next.threatsOnly=(request.threatsOnly && !openBurst.load()) || protectedBurst.load();
+      next.part=Zone::Torso;
+      search(next);
     }
+    TouchHit(c,base,ped,best.state);
   }
   chase.finish(request,best);
 }
@@ -365,6 +394,7 @@ void f_008A1860(Ctx& c) {
       Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
       const auto handle=Rd32(base+kOut);
       ctx.weapon=weapon;
+      TouchPursuit(handle && !menu && !Rd8(0x018CB4D5) && TouchOut(c,base,0x12AA6D71,player)>0);
       touchPlayerHandle=handle;
       touchBase=base;
       in_vehicle = (Native(c, base, IS_CHAR_IN_ANY_CAR, {handle}) & 0xFF) != 0;
@@ -433,10 +463,14 @@ void f_008A1860(Ctx& c) {
     const bool onFoot=ctx.layout==touch::Foot || ctx.layout==touch::Swim;
     GtaivTouchScene(c,controls && onFoot ? player_ped : 0,ctx.layout==touch::Foot && equipment.tapAim());
     ctx.car=touch::world.nearby();
-    if (controls && ctx.layout==touch::Foot &&
-        ((weapon==touch::Weapon::Gun && touch::aiming.load()) ||
-         (weapon==touch::Weapon::Melee && touch::meleeHeld.load())))
-      ctx.focus=TouchFootFocus(c,player_ped,weapon==touch::Weapon::Gun);
+    if (controls && ctx.layout==touch::Foot && touch::touchAssist.load() && !Rd8(0x018CB4D5)) {
+      const bool gun=weapon==touch::Weapon::Gun && touch::aiming.load();
+      if ((gun && (flags&touch::InCover)) || ((flags&touch::Scope) && touch::aiming.load()))
+        ctx.focus=TouchSoftFocus(c,player_ped,flags&touch::Scope);
+      else if (gun || (weapon==touch::Weapon::Melee && touch::meleeHeld.load()))
+        ctx.focus=TouchFootFocus(c,player_ped,gun);
+      TouchHit(c,touchBase,touchPlayerHandle,ctx.focus.state);
+    }
     if (modern && onFoot && controls && TouchVehicleExists(ctx.car.handle)) {
       const auto model=TouchOut(c,touchBase,0x5FF84497,ctx.car.handle);
       if (touch::OneOf(model,{"taxi","taxi2","cabby","rom"})) flags|=touch::Taxi;

@@ -322,6 +322,7 @@ constexpr uint32_t kTrigger = 0x26F8;
 constexpr uint32_t kKeyboardAim = 0x2C08;
 constexpr uint32_t kTarget = 0x3A8;
 struct AimDecision {
+  bool melee=false;
   bool touchscreen = false;
   bool active = false;
   bool automatic = false;
@@ -347,8 +348,13 @@ bool AssistedAimHeld(const Ctx& c) {
   if (Rd8(0x018CB4D5) || (Rd8(ped + 0x26C) & 4)) return false;
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   // Keep native melee input and stance. Only supply the selected opponent.
-  if (touch::meleeHeld.load() && (Rd8(pad+kTrigger+6)^Rd8(pad+kTrigger+4))>0x7F)
+  if (touch::meleeHeld.load() && Rd32(ped+0x2C8)<=1 &&
+      (Rd8(pad+kTrigger+6)^Rd8(pad+kTrigger+4))>0x7F) {
+    // 00996E15 also runs during melee eligibility. Scope assistance to
+    // this pad update without enabling the firearm switch/kill hooks.
+    aimDecision.melee=true;
     GtaivTouchMelee(c,ped);
+  }
 #endif
   // Gun assistance has its own switching rules.
   if (touch::Classify(Rd32(ped + 0x2C8)) != touch::Weapon::Gun) return false;
@@ -362,7 +368,7 @@ bool AssistedAimHeld(const Ctx& c) {
 
 void AutoAimSetting(Ctx& c) {
   const uint32_t setting = aimDecision.touchscreen ? 0 : Rd32(0x010FC0D8);
-  CmpFlags<4>(c, aimDecision.active ? 1u : setting, 0);
+  CmpFlags<4>(c, (aimDecision.active || aimDecision.melee) ? 1u : setting, 0);
 }
 
 // Same entity type guard and dying/dead test as 00A5B618 and 004ACE70.

@@ -632,8 +632,9 @@ struct Track {
       const auto p=[self normalized:t.at];
       t.station.tracking=RadioStrip(_layout,_hud,p.x,p.y);
     }
-    t.stick = !t.station.tracking && _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
-        (!PhoneDriving(_layout) || t.at.y>CGRectGetMidY(self.bounds)) && !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
+    const auto origin=[self normalized:t.at];
+    t.stick = !t.station.tracking && !t.pointer && !t.scroll && t.action==Count &&
+              StickStart(_layout,origin.x,origin.y);
     if (t.stick && std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) {
       if (!(_layout==Foot && Equipment{_weapon}.tapAim(_enabled)) && !(Chasing(_layout) && _assist)) continue;
       t.stick = false;
@@ -753,7 +754,8 @@ struct Track {
     }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
     if (t.station.update(dx,dy,CACurrentMediaTime()-t.began)) continue;
-    if (std::hypot(dx,dy)>(t.action==TrackAim || t.radar ? 16. : 5.)) {
+    const bool worldTap=t.action==Count && (_layout==Foot || CombatRole(_layout,_hud));
+    if (std::hypot(dx,dy)>(t.action==TrackAim || t.radar || worldTap ? 16. : 5.)) {
       if (!t.swiped && (Chasing(_layout) || _layout==Pilot) && ((!t.stick && t.action==Count) ||
           t.action==DriveBy || t.action==DriveByRight || t.action==DriveByLeft)) {
         chase.issue();
@@ -827,6 +829,16 @@ struct Track {
       continue;
     }
     if (t.stick) _ring.hidden = _knob.hidden = YES;
+    if (const int step=VerticalStep(end.x-t.start.x,end.y-t.start.y)) {
+      if (t.action==Aim && _layout==Foot && _enabled && _weapon==Weapon::Gun && !t.swiped) {
+        if (!_combat.latched) world.nearest();
+        _combat.latched=true;
+        world.stepZone(step);
+        continue;
+      }
+      if (t.action==TrackAim && Chasing(_layout) && _assist && chase.stepZone(step))
+        continue;
+    }
     if (t.action==TrackAim || (CombatRole(_layout,_hud) && t.action==Count && !t.swiped &&
         now-t.began<.36 && std::hypot(end.x-t.start.x,end.y-t.start.y)<=16)) {
       if (!_assist || !CombatRole(_layout,_hud) || (_hud&NoAssist)) continue;
@@ -976,9 +988,12 @@ struct Track {
   const bool fresh=now<_freshUntil;
   _guide=CombatRole(mode,hud) && _assist && fresh && (hud&CanAct) &&
           !(hud&NoAssist) ? chase.guide() : Guide{};
-  _mark.hidden=!_guide.active;
+  const bool footMark=mode==Foot && _enabled && _aiming && fresh &&
+                      (hud&CanAct) && context.focus.visible;
+  _mark.hidden=!_guide.active && !footMark;
   if (!_mark.hidden) {
-    const bool arrow=!_guide.visible;
+    const bool arrow=!footMark && !_guide.visible;
+    const auto point=footMark ? context.focus.point : _guide.point;
     if (_mark.tag!=int(arrow)) {
       _mark.tag=int(arrow);
       _mark.image=[UIImage systemImageNamed:arrow ? @"arrowtriangle.up.fill" : @"circle"];
@@ -986,8 +1001,9 @@ struct Track {
     _mark.transform=arrow ? CGAffineTransformMakeRotation(_guide.direction) : CGAffineTransformIdentity;
     _mark.center=arrow ? CGPointMake(self.bounds.size.width*(.5+.34*std::sin(_guide.direction)),
                                      self.bounds.size.height*(.5-.32*std::cos(_guide.direction))) :
-                         CGPointMake(_guide.point.x*self.bounds.size.width,_guide.point.y*self.bounds.size.height);
-    _mark.tintColor=_guide.aligned ? [UIColor colorWithRed:.3 green:.85 blue:.81 alpha:1] : UIColor.whiteColor;
+                         CGPointMake(point.x*self.bounds.size.width,point.y*self.bounds.size.height);
+    const bool onTarget=footMark ? std::hypot(context.focus.error.x,context.focus.error.y)<.014f : _guide.aligned;
+    _mark.tintColor=onTarget ? [UIColor colorWithRed:.3 green:.85 blue:.81 alpha:1] : UIColor.whiteColor;
   }
   const bool melee=mode==Foot && weapon==Weapon::Melee;
   if (mode==Foot && Equipment{weapon}.tapAim(_enabled)) {
@@ -1184,6 +1200,11 @@ struct Track {
   if (mode==Activity) {
     _lookX=rightStick.x;
     _lookY=rightStick.y;
+  } else if (footMark && aimingGun && !pan.x && !pan.y && _combat.latched) {
+    // Let the native lock turn the player. Nudge the same right stick
+    // used for manual adjustment and stop when the sight reaches the mark.
+    _lookX=Correction(context.focus.error.x,.005,.46);
+    _lookY=Correction(context.focus.error.y,.005,.42);
   } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack] && !pan.x && !pan.y) {
     _lookX=Correction(_guide.yaw,.007,.73);
     _lookY=Correction(_guide.pitch,.007,.48);

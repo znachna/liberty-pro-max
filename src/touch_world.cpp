@@ -151,11 +151,67 @@ bool Threat(uint32_t player,uint32_t ped) {
 
 constexpr float fightRange=6.f, retainRange=7.5f;
 
-struct Candidate { Entity entity; float distance, score; int priority; };
+// Resolve pointers read from the current frame to generation-tagged slots
+// before examining a vehicle, occupant or the native on-foot lock.
+uint32_t PoolHandle(uint32_t address,uint32_t ptr) {
+  const auto pool=Rd32(address);
+  if (!pool || !ptr) return noHandle;
+  const auto base=Rd32(pool),flags=Rd32(pool+4),stride=Rd32(pool+12);
+  if (!base || !flags || !stride || ptr<base || (ptr-base)%stride) return noHandle;
+  const auto i=(ptr-base)/stride;
+  if (i>=8192 || i>=Rd32(pool+8) || flags>UINT32_MAX-i) return noHandle;
+  const auto tag=Rd8(flags+i);
+  return tag&128 ? noHandle : (i<<8)|tag;
+}
+
+struct Seat {
+  Entity car{};
+  bool driver=false;
+};
+Seat Occupant(const Entity& ped) {
+  Seat seat;
+  if (!(Rd8(ped.addr+0x26C)&4)) return seat;
+  const auto vehicle=Rd32(ped.addr+0xB40);
+  const auto h=PoolHandle(carPool,vehicle);
+  if (h!=noHandle) Walk(carPool,[&](const Entity& car) {
+    if (car.addr==vehicle && Rd32(car.addr+0x1354)!=3)
+      seat={car,Rd32(car.addr+0xFA0)==ped.addr};
+  },h);
+  return seat;
+}
+
+float CarHit(const TouchViewMatrix& camera,WorldPoint car,float d,ScreenPoint p,float aspect) {
+  car.z+=.25f;
+  ScreenPoint pixel;
+  if (!camera.project(car,pixel)) return -1;
+  const float r=std::clamp(1.35f/std::sqrt(std::max(d,.01f)),.046f,.17f);
+  const float hit=std::hypot((pixel.x-p.x)*aspect,1.5f*(pixel.y-p.y));
+  return hit<=r ? hit : -1.f;
+}
+
+float PersonHit(const TouchViewMatrix& camera,WorldPoint pos,bool seated,ScreenPoint p,float aspect,Zone& part) {
+  ScreenPoint top{},bottom{};
+  bool found=false;
+  const float head=seated ? .55f : .76f, feet=seated ? -.34f : -.78f;
+  for (float offset : {head,.25f,0.f,-.22f,feet}) {
+    auto w=pos;
+    w.z+=offset;
+    ScreenPoint s;
+    if (!camera.project(w,s)) continue;
+    if (!found) top=s;
+    bottom=s;
+    found=true;
+  }
+  if (!found) return -1;
+  part=TapZone(p.y,top.y,bottom.y);
+  return BodyHit(p,bottom,top,aspect);
+}
+
+struct Candidate { Entity entity; float distance, score; int priority; Zone part; };
 
 // 00999DB6 checks eligibility and range before scoring by angle. Reuse
 // that check and 0099A126's obstruction test, with our own ranking.
-uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint32_t* handle, bool retry=false) {
+uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint32_t* handle, bool retry=false, Zone* picked=nullptr) {
   const auto slot = Rd32(player+0x2C8);
   const bool melee=Classify(slot)==Weapon::Melee && handle;
   if ((!melee && Classify(slot)!=Weapon::Gun) || !Rd32(player+0x20) || Rd8(0x018CB4D5)) return 0;
@@ -176,6 +232,9 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     if (!LiveOther(player,ped.addr) || !Rd32(ped.addr+0x224)) return;
     const float d = Distance2(origin,ped.pos);
     if (!(d<=range*range)) return;
+    const auto seat=Occupant(ped);
+    if ((Rd8(ped.addr+0x26C)&4) && (melee || !seat.car.addr)) return;
+    Zone part=Zone::Torso;
     float score = d;
     int priority=0;
     if (!tap && wanted==noHandle) {
@@ -185,35 +244,26 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
         if (retry && !attacking) return;
         priority=attacking ? 0 : 1;
       } else {
-        priority=Threat(player,ped.addr) ? 1 : 2;
-        if (retry && priority==2 && rolesEnabled.load()) return;
+        const bool threat=Threat(player,ped.addr);
+        if (retry && !threat && rolesEnabled.load()) return;
+        priority=threat ? 1 : seat.driver ? 2 : 3;
       }
     }
     if (tap || center) {
-      // Use a capsule spanning the visible torso and legs, including
-      // partial views at the top/bottom of the display.
-      ScreenPoint top{}, bottom{};
-      bool found = false;
-      for (float offset : {.72f,.25f,-.25f,-.78f}) {
-        auto pos = ped.pos;
-        pos.z += offset;
-        ScreenPoint point;
-        if (!camera.project(pos,point)) continue;
-        if (!found) top = point;
-        bottom = point;
-        found = true;
-      }
+      const float hit=PersonHit(camera,ped.pos,seat.car.addr!=0,
+          tap ? tap->point : ScreenPoint{.5f,.5f},tap ? tap->aspect : 1.5f,part);
       if (tap) {
-        if (!found) return;
-        score = BodyHit(tap->point,bottom,top,tap->aspect);
-        if (!(score>=0)) return;
-      } else if (found) {
-        // A deliberate crosshair hit is tighter than a finger tap.
-        const float hit = BodyHit({.5f,.5f},bottom,top,1.5f);
-        if (hit>=0 && hit<=.014f*.014f) priority=0;
-      }
+        score=hit;
+        if (score<0) {
+          if (!seat.car.addr || (!Threat(player,ped.addr) && !seat.driver)) return;
+          score=CarHit(camera,seat.car.pos,d,tap->point,tap->aspect);
+          if (score<0) return;
+          priority=Threat(player,ped.addr) ? 1 : 2;
+          part=Zone::Torso;
+        }
+      } else if (hit>=0 && hit<=.014f*.014f) priority=0;
     }
-    list.push_back({ped,d,score,priority});
+    list.push_back({ped,d,score,priority,part});
   });
   std::sort(list.begin(),list.end(),[](const auto& a,const auto& b) {
     if (a.priority!=b.priority) return a.priority<b.priority;
@@ -224,6 +274,7 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     const auto p = candidate.entity.addr;
     if (tap) {
       *handle=candidate.entity.handle;
+      if (picked && !melee) *picked=candidate.part;
       return p;
     }
     // Only the game's own weapon update may perform live combat calls.
@@ -329,11 +380,19 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
   const bool firing=request.kind==AimOrder::Fire || request.fromFire;
   const auto sight=request.reticle.value_or(ScreenPoint{.5f,.5f});
   auto consider=[&](const Entity& e,bool car) {
+    Seat seat;
+    bool threat=false;
+    Zone part=follow ? request.part : Zone::Torso;
     if (follow && (request.car!=car || e.handle!=request.target)) return;
     if (car) {
       if (e.handle==own.handle || Rd32(e.addr+0x1354)==3) return;
-    } else if (!LiveOther(player,e.addr) || !Rd32(e.addr+0x224) ||
-               (!tap && !follow && !firing && !Threat(player,e.addr))) return;
+    } else {
+      if (!LiveOther(player,e.addr) || !Rd32(e.addr+0x224)) return;
+      seat=Occupant(e);
+      if ((Rd8(e.addr+0x26C)&4) && (!seat.car.addr || seat.car.handle==own.handle)) return;
+      threat=Threat(player,e.addr);
+      if (!tap && !follow && !firing && !threat && !seat.driver) return;
+    }
     const auto d=Distance2(own.pos,e.pos);
     if (!(d>1.6f && d<maxRange*maxRange)) return;
     const float bearing=Bearing(e.pos.x-own.pos.x,e.pos.y-own.pos.y);
@@ -341,33 +400,33 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
     const float error=request.kind==AimOrder::Sector ? Wrap(bearing-facing-request.angle) : relative;
     if (!tap && !follow && std::abs(error)>.83f) return;
     auto center=e.pos;
-    center.z+=car ? .25f : .24f;
+    center.z+=car ? .25f : seat.car.addr ? .18f : .24f;
     ScreenPoint pixel{};
     const bool visible=camera.project(center,pixel);
     if (firing && !visible) return;
     const bool deliberate=visible && std::hypot((pixel.x-sight.x)*request.aspect,pixel.y-sight.y)<.055f;
-    if (firing && !follow && !deliberate && !Threat(player,e.addr)) return;
+    if (firing && !follow && !deliberate && !threat && !seat.driver) return;
     float score=d;
     if (tap) {
       if (!visible) return;
       if (car) {
-        const float r=std::clamp(1.35f/std::sqrt(d),.046f,.17f);
-        const float hit=std::hypot((pixel.x-request.point.x)*request.aspect,
-                                   1.5f*(pixel.y-request.point.y));
-        if (hit>r) return;
-        score=1+hit;
+        const float hit=CarHit(camera,e.pos,d,request.point,request.aspect);
+        if (hit<0) return;
+        score=3+hit;
       } else {
-        auto bottom=e.pos,top=e.pos;
-        bottom.z-=.72f;top.z+=.72f;
-        ScreenPoint a=pixel,b=pixel;
-        if (!camera.project(bottom,a)) a=pixel;
-        if (!camera.project(top,b)) b=pixel;
-        score=BodyHit(request.point,a,b,request.aspect);
-        if (!(score>=0)) return;
+        score=PersonHit(camera,e.pos,seat.car.addr!=0,request.point,request.aspect,part);
+        if (score<0) {
+          if (!seat.car.addr || (!threat && !seat.driver)) return;
+          const float hit=CarHit(camera,seat.car.pos,d,request.point,request.aspect);
+          if (hit<0) return;
+          score=(threat ? 1.f : 2.f)+hit;
+          part=Zone::Torso;
+        }
       }
     } else if (!follow) {
       score=std::abs(error)*40+std::sqrt(d);
-      if (firing && deliberate) score-=150.f;
+      if (threat) score-=150.f;
+      if (firing && deliberate && !seat.car.addr) score-=300.f;
     }
     Guide guide{};
     guide.active=true;
@@ -375,6 +434,7 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
     guide.point=pixel;
     guide.target=e.handle;
     guide.car=car;
+    guide.part=part;
     guide.direction=relative;
     // Match the screen projection to the engine's live drive-by reticle.
     // Heading is used only to turn towards an off-screen target.
@@ -391,6 +451,67 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
   const auto wanted=follow ? request.target : noHandle;
   if (!follow || !request.car) Walk(pedPool,[&](const Entity& e){ consider(e,false); },wanted);
   if (tap || (follow && request.car)) Walk(carPool,[&](const Entity& e){ consider(e,true); },wanted);
+  return out;
+}
+
+// Query only a validated final target. The script wrapper at 00B4A760
+// passes six arguments to 00B42060, including an output vector.
+static bool AimPoint(const Ctx& live,uint32_t player,uint32_t handle,Zone zone,ScreenPoint& point) {
+  if (!player || handle==noHandle || Rd8(0x018CB4D5)) return false;
+  Entity ped{};
+  Walk(pedPool,[&](const Entity& e){ if (Current(player,e)) ped=e; },handle);
+  if (!ped.addr) return false;
+  const bool seated=(Rd8(ped.addr+0x26C)&4)!=0;
+  WorldPoint aim=ped.pos;
+  aim.z+=zone==Zone::Head ? (seated ? .55f : .74f) :
+         zone==Zone::Legs ? (seated ? -.18f : -.44f) : (seated ? .18f : .24f);
+  if (Rd32(ped.addr+0x100)) {
+    Ctx c=live;
+    const auto out=(uint32_t(c.esp)-32u)&~15u;
+    c.esp=out;
+    auto bone=[&](uint32_t id) {
+      Wr32(out,0); Wr32(out+4,0); Wr32(out+8,0);
+      CallGuest(c,0x00B42060,{handle,id,0,0,0,out});
+      return WorldPoint{hook::RdF32(out),hook::RdF32(out+4),hook::RdF32(out+8)};
+    };
+    const auto head=bone(0x4B5);
+    if (!Current(player,ped)) return false;
+    const auto pelvis=bone(0x1A1);
+    if (!Current(player,ped)) return false;
+    const float span=Distance2(head,pelvis);
+    if (span>.06f && span<1.5f && Distance2(head,ped.pos)<3.f &&
+        Distance2(pelvis,ped.pos)<2.f) {
+      const float t=zone==Zone::Head ? 1.f : zone==Zone::Torso ? .43f : 0.f;
+      aim={pelvis.x+t*(head.x-pelvis.x),pelvis.y+t*(head.y-pelvis.y),
+           pelvis.z+t*(head.z-pelvis.z)};
+      if (zone==Zone::Legs) aim.z-=seated ? .14f : .38f;
+    }
+  }
+  return TouchViewMatrix{}.project(aim,point);
+}
+
+bool TouchRefineGuide(const Ctx& c,uint32_t player,const AimOrder& request,Guide& guide) {
+  if (guide.car || !guide.visible) return true;
+  ScreenPoint point;
+  if (!AimPoint(c,player,guide.target,guide.part,point)) return false;
+  const auto sight=request.reticle.value_or(ScreenPoint{.5f,.5f});
+  guide.point=point;
+  guide.yaw=(point.x-sight.x)*request.aspect;
+  guide.pitch=point.y-sight.y;
+  return true;
+}
+
+FootFocus TouchFootFocus(const Ctx& c,uint32_t player,bool gun) {
+  FootFocus out{};
+  if (!player || !overlayActive.load() || loading.load() || Rd8(0x018CB4D5)) return out;
+  const auto target=PoolHandle(pedPool,Rd32(player+0x3A8));
+  if (target==noHandle) return out;
+  out.part=gun ? world.zoneFor(target) : Zone::Torso;
+  out.visible=AimPoint(c,player,target,out.part,out.point);
+  if (out.visible) {
+    const auto sight=TouchDriveSight().value_or(ScreenPoint{.5f,.5f});
+    out.error={out.point.x-sight.x,out.point.y-sight.y};
+  }
   return out;
 }
 
@@ -427,8 +548,9 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   if (pick && canAim) {
     std::fprintf(stderr,"touch: screen pick started\n");
     uint32_t handle = touch::noHandle;
-    Choose(c,player,touch::noHandle,&*pick,&handle);
-    touch::world.resolve(*pick,handle);
+    Zone part=Zone::Torso;
+    Choose(c,player,touch::noHandle,&*pick,&handle,false,&part);
+    touch::world.resolve(*pick,handle,part);
     std::fprintf(stderr,"touch: tap %s\n",handle==touch::noHandle ? "miss" : "selected");
   }
 }
@@ -438,17 +560,11 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
 bool TouchCanKick(uint32_t player) {
   if (!player || Rd32(player+0x2C8)!=0 || !Rd32(player+0x20)) return false;
   const auto target=Rd32(player+0x3A8);
-  const auto pool=Rd32(pedPool);
-  if (!pool || !target) return false;
-  // Only inspect the slot corresponding to this pointer, not every NPC.
-  const auto base=Rd32(pool), flags=Rd32(pool+4), stride=Rd32(pool+12);
-  if (!base || !flags || !stride || target<base || (target-base)%stride) return false;
-  const auto index=(target-base)/stride;
-  if (index>=8192 || index>=Rd32(pool+8) || flags>UINT32_MAX-index) return false;
-  const auto handle=(index<<8)|Rd8(flags+index);
+  const auto handle=PoolHandle(pedPool,target);
+  if (handle==noHandle) return false;
   bool valid=false;
   Walk(pedPool,[&](const Entity& e) {
-    if (e.addr==target && Current(player,e))
+    if (e.addr==target && Current(player,e) && !(Rd8(e.addr+0x26C)&4))
       valid=Distance2(EntityPosition(player),e.pos)<=retainRange*retainRange;
   },handle);
   return valid;
@@ -479,7 +595,7 @@ void GtaivTouchMelee(const Ctx& live,uint32_t player) {
   uint32_t selected=noHandle, target=0;
   if (order->following) {
     Walk(pedPool,[&](const Entity& e) {
-      if (Current(player,e) && Distance2(EntityPosition(player),e.pos)<=retainRange*retainRange)
+      if (Current(player,e) && !(Rd8(e.addr+0x26C)&4) && Distance2(EntityPosition(player),e.pos)<=retainRange*retainRange)
         target=e.addr;
     },order->handle);
     if (target && target==Rd32(player+0x3A8)) return;

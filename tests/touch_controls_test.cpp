@@ -139,6 +139,46 @@ int main() {
   CHECK(CoverSide(0,1,[](float,float y,float x,float){return y>.1f && x>.8f;}).x==0);
   CHECK(CoverSide(0,1,[](float,float,float x,float y){return x>.5f || y>.8f;}).x==1);
   CHECK(CoverSide(0,1,[](float,float,float x,float y){return x>.5f || y>.5f;}).y==1);
+  for (auto mode : {Foot,Swim,Pilot,Road,Bike,Boat,Vehicle,DrivingPhone}) {
+    CHECK(StickStart(mode,.33,.61) && StickStart(mode,.01,.99));
+    CHECK(!StickStart(mode,.331,.9) && !StickStart(mode,.2,.609));
+  }
+  CHECK(StickStart(Activity,.42,.3) && !StickStart(Activity,.6,.8));
+  for (auto mode : {Menu,Phone,Passenger,Scene,Transit}) CHECK(!StickStart(mode,.1,.9));
+  CHECK(VerticalStep(3,-26)==-1 && VerticalStep(-7,30)==1);
+  CHECK(!VerticalStep(24,30) && !VerticalStep(1,25));
+  CHECK(TapZone(.2,.2,.6)==Zone::Head && TapZone(.4,.2,.6)==Zone::Torso);
+  CHECK(TapZone(.55,.2,.6)==Zone::Legs && TapZone(.2,.2,.21)==Zone::Torso);
+  {
+    WorldInput input;
+    input.tap({.2,.3},1);
+    input.resolve(*input.takeTap(),256,Zone::Head);
+    CHECK(input.zoneFor(256)==Zone::Head);
+    input.stepZone(-1);
+    CHECK(input.zoneFor(256)==Zone::Head);
+    input.stepZone(1);
+    input.stepZone(1);
+    CHECK(input.zoneFor(256)==Zone::Legs);
+    input.clear();
+    CHECK(input.zoneFor(256)==Zone::Torso);
+    input.stepZone(-1);
+    CHECK(input.zoneFor(512)==Zone::Torso);
+    Chase selected;
+    AimOrder order;
+    order.kind=AimOrder::Tap;
+    selected.issue(order);
+    Guide g;
+    g.active=g.visible=true;
+    g.target=256;
+    selected.finish(selected.read(),g);
+    auto prior=selected.read();
+    CHECK(selected.stepZone(-1));
+    selected.finish(prior,g);
+    CHECK(selected.read().part==Zone::Head);
+    g.car=true;
+    selected.finish(selected.read(),g);
+    CHECK(!selected.stepZone(1));
+  }
   CHECK(!RearView(.26) && RearView(.29));
   StationSwipe previous{true},nextStation{true},vertical{true},slow{true};
   CHECK(previous.update(-12,3,.1) && previous.step==Count);

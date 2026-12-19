@@ -10,6 +10,8 @@ namespace recomp {
 namespace gen {
 touch::Equipment GtaivTouchEquipment(uint32_t);
 bool TouchVehicleExists(uint32_t);
+bool TouchRefineGuide(const Ctx&,uint32_t,const touch::AimOrder&,touch::Guide&);
+touch::FootFocus TouchFootFocus(const Ctx&,uint32_t,bool);
 touch::Candidates TouchCandidates(uint32_t,const touch::AimOrder&);
 void GtaivTouchScene(const Ctx&, uint32_t, bool);
 bool TouchCanKick(uint32_t);
@@ -30,6 +32,12 @@ static uint32_t bits(float v) { return std::bit_cast<uint32_t>(v); }
 uint64_t TouchWorldCall(Ctx& c, gaddr address, std::initializer_list<uint64_t> args) {
   const auto a=args.begin();
   switch (address) {
+    case 0x00B42060:
+      CHECK(args.size()==6 && a[0]==512 && (a[1]==0x4B5 || a[1]==0x1A1));
+      Wr32(a[5],Rd32(front+0x1830));
+      Wr32(a[5]+4,Rd32(front+0x1834));
+      Wr32(a[5]+8,bits(a[1]==0x4B5 ? .72f : -.1f));
+      return 0;
     case 0x00B21050: return driveable;
     case 0x00998D90:
       CHECK(c.ecx==player+0xE7C && a[3]==c.esp && !Rd8(a[3]));
@@ -205,6 +213,65 @@ int main() {
     Wr8(tags+17,2);
     CHECK(!pick().active);
     Wr8(tags+17,0);
+    {
+      const auto prior=order;
+      const auto taxi=car+0x2000;
+      Wr32(taxi+0x1830,0);
+      Wr32(taxi+0xFA0,front);
+      for (auto person : {front,behind}) {
+        Wr8(person+0x26C,4);
+        Wr32(person+0xB40,taxi);
+        Wr32(person+0x1834,bits(8));
+      }
+      Wr32(front+0x1830,bits(1));
+      Wr32(behind+0x1830,bits(-1));
+      order.kind=touch::AimOrder::Tap;
+      order.car=false;
+      CHECK(!pick().car && pick().target==512);
+      Wr32(behind+0x3A8,player);
+      CHECK(pick().target==256 && !pick().car);
+      order.kind=touch::AimOrder::View;
+      CHECK(pick().target==256);
+      Wr32(behind+0x3A8,0);
+      CHECK(pick().target==512);
+      order.kind=touch::AimOrder::Tap;
+      order.point={.4375f,.466f};
+      CHECK(pick().target==256 && pick().part==touch::Zone::Head);
+      world.tap(order.point,1);
+      GtaivTouchScene(c,player,true);
+      CHECK(world.latch());
+      GtaivTouchAcquire(c,player,false);
+      CHECK(Rd32(player+0x3A8)==behind && world.zoneFor(256)==touch::Zone::Head);
+      world.clear();
+      Wr32(player+0x3A8,0);
+      Wr32(behind+0xB40,car);
+      CHECK(pick().target!=256 || pick().car);
+      Wr32(behind+0xB40,taxi);
+      Wr32(front+0x100,1);
+      Wr32(player+0x3A8,front);
+      order.point={.5625f,.466f};
+      auto head=pick();
+      CHECK(head.target==512 && head.part==touch::Zone::Head);
+      CHECK(TouchRefineGuide(c,player,order,head) && std::abs(head.point.y-.455f)<.001f);
+      const auto torso=TouchFootFocus(c,player,true);
+      CHECK(torso.visible && torso.point.y>head.point.y);
+      world.stepZone(1);
+      CHECK(TouchFootFocus(c,player,true).point.y>torso.point.y);
+      Wr8(tags+2,1);
+      CHECK(!TouchRefineGuide(c,player,order,head));
+      Wr8(tags+2,0);
+      world.clear();
+      Wr32(player+0x3A8,0);
+      Wr32(front+0x100,0);
+      for (auto person : {front,behind}) {
+        Wr8(person+0x26C,0);
+        Wr32(person+0xB40,0);
+      }
+      Wr32(front+0x1830,bits(3.2f));
+      Wr32(behind+0x1830,0);
+      Wr32(behind+0x1834,bits(-2));
+      order=prior;
+    }
     pool(0x01252CD0,0x32000,car,tags+16,1);
     order.kind=touch::AimOrder::Tap;
     order.car=false;
@@ -319,6 +386,17 @@ int main() {
     CHECK(!combat.sample(1.5,eq.kind,true,false,false).aim);
   }
   {
+    touch::meleeHeld=true;
+    CHECK(equip(1,1).tapAim() && tap(.3f));
+    GtaivTouchMelee(c,player);
+    CHECK(Rd32(player+0x3A8)==behind && !TouchCanKick(player));
+    world.clear();
+    Wr8(behind+0x26C,4);
+    CHECK(!tap(.3f));
+    Wr8(behind+0x26C,0);
+    Wr32(player+0x3A8,0);
+    touch::meleeHeld=false;
+    world.clear();
     CHECK(equip(0,0).tapAim());
     world.tap({.3f,.5f},1.5f);
     auto pending=world.takeTap();

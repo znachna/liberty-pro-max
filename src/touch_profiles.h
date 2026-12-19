@@ -40,6 +40,11 @@ inline Layout VehicleRole(uint32_t model,bool driver,bool heli,bool bike,bool tr
                    "tropic","tuga","tug","blade","floater","smuggler"})) return Boat;
   return Road;
 }
+struct FootFocus {
+  bool visible=false;
+  ScreenPoint point{}, error{};
+  Zone part=Zone::Torso;
+};
 struct Context {
   Layout layout=Menu;
   Weapon weapon=Weapon::Other;
@@ -47,6 +52,7 @@ struct Context {
   uint32_t hud=0, vehicle=noHandle,slot=0;
   ActivityType activity=ActivityType::Generic;
   CarHint car{};
+  FootFocus focus{};
   ScreenPoint cover{}; // Unit bearing in screen space, zero when unavailable.
   uint64_t frame=0;
 };
@@ -69,6 +75,16 @@ inline Layout PlayMode(const Context& c,bool roles) {
   if (Riding(c.layout)) return Vehicle;
   if (c.layout==Menu) return Menu;
   return Foot;
+}
+inline bool StickStart(Layout mode,double x,double y) {
+  // Reference 2316 x 1512, boundary about x=760, y=930. Test once at
+  // touch-down so a running thumb can travel well beyond the rectangle.
+  if (mode==Activity) return x<.5;
+  return (mode==Foot || mode==Swim || mode==Pilot || Driver(mode) ||
+          mode==Vehicle || mode==DrivingPhone) && x>=0 && x<=.33 && y>=.61 && y<=1;
+}
+inline int VerticalStep(double x,double y) {
+  return std::abs(y)>=26 && std::abs(y)>1.35*std::abs(x) ? (y<0 ? -1 : 1) : 0;
 }
 inline bool SharedCamera(Layout l) { return Riding(l); }
 inline constexpr double rearDelay=.28, exitDelay=.45, radioDelay=.38;
@@ -156,6 +172,7 @@ struct AimOrder {
   bool fromFire=false;
   unsigned turningFrames=0;
   ScreenPoint point{};
+  Zone part=Zone::Torso;
   std::optional<ScreenPoint> reticle; // Current frame only, supplied by GTA's HUD.
 };
 struct Guide {
@@ -165,6 +182,7 @@ struct Guide {
   uint64_t serial=0;
   uint32_t target=noHandle;
   bool car=false;
+  Zone part=Zone::Torso;
 };
 class Chase {
   std::mutex m;
@@ -177,6 +195,14 @@ class Chase {
     next.fromFire=next.kind==AimOrder::Fire;
     order=next;
     result={};
+  }
+  bool stepZone(int step) {
+    std::lock_guard lock(m);
+    if (!result.active || result.car || order.kind!=AimOrder::Follow) return false;
+    ++order.serial;
+    order.part=StepZone(order.part,step);
+    result.aligned=false;
+    return true;
   }
   void endFire() {
     std::lock_guard lock(m);
@@ -198,6 +224,7 @@ class Chase {
     order.turningFrames=g.visible ? 0 : order.turningFrames+1;
     order.target=g.target;
     order.car=g.car;
+    order.part=g.part;
   }
 };
 inline Chase chase;

@@ -78,7 +78,9 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   groups of controls. Long labels narrow to fit.
   On the city map, drag to pan. Pinch or swipe vertically with two
   fingers to zoom. Tap inside the map to toggle a waypoint.
-- Drag on the left to move. The centre stays at the first touch. Hold
+- Start the movement stick in the bottom left (first 33% of the width,
+  bottom 39% of the height). The centre stays at the first touch. You
+  can move your thumb outside this area. Activities retain split sticks. Hold
   **Run** to sprint. Double-tap **Run** to jump outside combat. The
   separate Jump button remains under **…**. Drag on the right or
   drag Fire while shooting to turn the camera.
@@ -95,8 +97,11 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   one. Under **…**, tap Radio for next, swipe left for previous or hold it
   to switch the radio on or off. The game decides whether radio is available.
 - **Vehicle targeting** is experimental. Tap a person or occupied car,
-  tap Target to find an enemy in the direction of the camera, or drag it
-  towards a sector relative to the vehicle. Drag down for the rear.
+  tap Target to search in the camera direction, or drag it towards a
+  sector relative to the vehicle. Drag down without a lock for the rear.
+  When selecting an occupied car, a direct tap on a person comes first,
+  followed by an attacker and then the driver. Your own car is excluded.
+  Swipe up or down on Target with a person locked to shift the aim point.
   Tap empty space or drag the camera to release. Selecting never fires.
   When the in-game dot or crosshair is visible, camera assistance uses its
   position. Before it appears the centre is an estimate. The fire button
@@ -142,7 +147,7 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   can enter the same digit twice.
   From the phone home screen, tap **Dial** to send Up and open number
   entry. Use the four arrows or swipes to highlight a digit and confirm it.
-- With touch auto-aim on and fists selected, tap a person within six
+- With touch auto-aim on and fists or a bat selected, tap a standing or walking person within six
   metres to face them. Tap someone else to switch or empty space to exit.
   **Punch** also selects an opponent, preferring someone attacking you.
   Hold for a series of punches or double tap for a punch and kick.
@@ -153,7 +158,11 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
 - During the completed arrest screen the whole overlay releases input
   and disappears. A wanted level alone leaves the controls available.
 - With a gun, press **Aim** once to stay aimed and again to release.
-  Swipe on Aim to cycle targets. With touch auto-aim enabled, tapping
+  Swipe horizontally on Aim to cycle targets. Tap the head, torso or legs
+  to pick a region, or swipe up or down on Aim to move one region at a
+  time. Automatic switches return to the torso. The marker shows the
+  requested point. Pose, cover, camera motion and weapon spread can affect
+  the actual shot. With touch auto-aim enabled, tapping
   someone explicitly or centring the crosshair on them takes precedence.
   Automatic selection prefers the nearest character marked as an enemy
   or targeting the player, then the nearest eligible person in range,

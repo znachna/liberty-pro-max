@@ -21,6 +21,10 @@ guest camera response or mission scripts.
 | Place names | Area and street share a baseline in HD and CRT. Source mod, colour and alpha survive. | Cross a district boundary while driving, check long names and subtitles |
 | Station strip | One left/right step in all riding layouts. No gesture over radar, weapon, menus or phone. Radio button only in More. | Swipe while accelerating and locked, check no camera pan and no shot, hold Radio in More |
 | Drive-by reticle | Native dot or crosshair controls error and alignment. Reject stale, hidden and non-finite coordinates. | Check moving targets left and right from road, bike, boat and passenger. Fire immediately, drag for manual control |
+| Stick start | Lower-left third by lower 40% in world layouts. Drag continues past the edge. Keep activity split and phone input. | Tap above the zone or with another finger on stick. Check pilot, boat, swim and driving. |
+| Selected person | Reject own vehicle, dead or recycled occupants and empty seats. Explicit passenger beats car, attacker beats driver. | Select an occupant on foot and from a different car. Check crossing traffic and entry/exit. |
+| Body selection | Tap head, torso and legs. Vertical aim step preserves lock. No stale region after switching, cancellation or role change. | Test a moving and seated person, manual pan, horizontal cycle and shot timing. |
+| Melee taps | Tolerate finger drift. Fists and bat acquire but skip seated peds. No kick with a bat. | Lock and switch without firing, touch empty space to leave, check defence and handoff. |
 | Recovery | Reset queued inputs and held actions | Switch roles, attach pad, background and resume |
 
 ## Field note

@@ -49,6 +49,8 @@ touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
 bool TouchCanKick(uint32_t player);
+touch::FootFocus TouchFootFocus(const Ctx&,uint32_t,bool);
+bool TouchRefineGuide(const Ctx&,uint32_t,const touch::AimOrder&,touch::Guide&);
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
 #endif
 
@@ -166,13 +168,18 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
     for (auto candidate:TouchCandidates(player,request)) {
       auto g=candidate.guide;
       if (!g.active) break;
-      // The driver supplies the visibility check for a manually chosen car.
-      // No direct writes to the camera, player targets or weapon state.
+      // Keep a person handle even when the gesture landed on the body of
+      // an occupied car. The lock follows the driver instead of the chassis.
       uint32_t other=g.target;
       if (g.car) {
         if (!TouchVehicleExists(other)) continue;
         other=TouchOut(c,base,0x22457083,other);
         if (!other) continue;
+        if (Chasing(ctx.layout)) {
+          g.target=other;
+          g.car=false;
+          g.part=Zone::Torso;
+        }
       }
       if (other==ped || !uint8_t(Native(c,base,0x46531797,{other})) ||
           uint8_t(Native(c,base,0x6A6B4F18,{other})) ||
@@ -180,6 +187,7 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
       // 00B45F30 invokes a camera helper that faulted during rendering
       // on iPad. The candidate already has a validated clip projection.
       if (!g.visible && (request.fromFire || request.acquired || request.turningFrames>=120)) continue;
+      if (Chasing(ctx.layout) && !TouchRefineGuide(c,player,request,g)) continue;
       // Perception is not the same as projection. A missed perception
       // check blocks the combined trigger, not a deliberate camera lock.
       const bool seen=g.visible && uint8_t(Native(c,base,0x1ADD68E8,{ped,other}));
@@ -329,7 +337,7 @@ void f_008A1860(Ctx& c) {
     touch::chase.issue();
     GtaivTouchScene(c,0,false);
   } else if (++touch_frames % 3 == 0 || touch::loading.load() ||
-             touch::meleeHeld.load() || touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
+             touch::meleeHeld.load() || touch::aiming.load() || touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
@@ -425,6 +433,10 @@ void f_008A1860(Ctx& c) {
     const bool onFoot=ctx.layout==touch::Foot || ctx.layout==touch::Swim;
     GtaivTouchScene(c,controls && onFoot ? player_ped : 0,ctx.layout==touch::Foot && equipment.tapAim());
     ctx.car=touch::world.nearby();
+    if (controls && ctx.layout==touch::Foot &&
+        ((weapon==touch::Weapon::Gun && touch::aiming.load()) ||
+         (weapon==touch::Weapon::Melee && touch::meleeHeld.load())))
+      ctx.focus=TouchFootFocus(c,player_ped,weapon==touch::Weapon::Gun);
     if (modern && onFoot && controls && TouchVehicleExists(ctx.car.handle)) {
       const auto model=TouchOut(c,touchBase,0x5FF84497,ctx.car.handle);
       if (touch::OneOf(model,{"taxi","taxi2","cabby","rom"})) flags|=touch::Taxi;

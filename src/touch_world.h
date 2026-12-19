@@ -55,6 +55,15 @@ inline float BodyHit(ScreenPoint p, ScreenPoint lower, ScreenPoint upper, float 
   return d2 <= radius*radius ? d2 : -1.f;
 }
 
+enum class Zone { Head, Torso, Legs };
+inline Zone StepZone(Zone current,int step) {
+  return Zone(std::clamp(int(current)+step,0,2));
+}
+inline Zone TapZone(float tapY,float topY,float bottomY) {
+  if (!(bottomY-topY>.018f)) return Zone::Torso;
+  const float height=(tapY-topY)/(bottomY-topY);
+  return height<.17f ? Zone::Head : height>.62f ? Zone::Legs : Zone::Torso;
+}
 struct Pick { ScreenPoint point; float aspect; uint64_t serial; };
 
 // No guest pointers cross threads. Generation-tagged pool handles are
@@ -70,7 +79,8 @@ class WorldInput {
   uint64_t serial = 0;
   std::optional<Pick> pending;
   uint32_t ready = noHandle, requested = noHandle;
-  uint32_t pinned = noHandle;
+  uint32_t pinned = noHandle, zoneTarget = noHandle;
+  Zone zone=Zone::Torso;
   bool fresh = false, missed = false, selecting = false, unopposed = false;
   CarHint car{};
  public:
@@ -88,13 +98,28 @@ class WorldInput {
     pending.reset();
     return p;
   }
-  void resolve(Pick p, uint32_t handle) {
+  void resolve(Pick p, uint32_t handle, Zone part=Zone::Torso) {
     std::lock_guard lock(mutex);
     if (p.serial == serial) {
       selecting=false;
       ready = handle;
+      zoneTarget=handle;
+      zone=part;
       missed = (handle == noHandle);
     }
+  }
+  Zone zoneFor(uint32_t target) {
+    std::lock_guard lock(mutex);
+    if (target!=zoneTarget) {
+      if (selecting || fresh || ready!=noHandle) return Zone::Torso;
+      if (zoneTarget!=noHandle) zone=Zone::Torso;
+      zoneTarget=target;
+    }
+    return zone;
+  }
+  void stepZone(int step) {
+    std::lock_guard lock(mutex);
+    zone=StepZone(zone,step);
   }
   bool takeMiss() {
     std::lock_guard lock(mutex);
@@ -153,7 +178,8 @@ class WorldInput {
     ++serial;
     pending.reset();
     fresh = missed = selecting = unopposed = false;
-    pinned = requested = ready = noHandle;
+    pinned = requested = ready = zoneTarget = noHandle;
+    zone=Zone::Torso;
   }
   void nearby(CarHint value) { std::lock_guard lock(mutex); car = value; }
   CarHint nearby() { std::lock_guard lock(mutex); return car; }

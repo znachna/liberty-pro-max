@@ -9,8 +9,8 @@
 namespace touch {
 struct WorldPoint { float x, y, z; };
 struct ScreenPoint { float x, y; };
-struct CarHint { bool nearby = false, bearing = false; ScreenPoint direction{}; };
 constexpr uint32_t noHandle = 0xffffffffu;
+struct CarHint { bool nearby = false, bearing = false; ScreenPoint direction{}; uint32_t handle=noHandle; };
 
 inline float Distance2(WorldPoint a, WorldPoint b) {
   const float x=a.x-b.x, y=a.y-b.y, z=a.z-b.z;

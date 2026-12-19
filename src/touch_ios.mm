@@ -1,6 +1,6 @@
 // Touch controls on the iPad: an overlay on the game's view that drives a
-// virtual gamepad, which the game reads like any other (xinput.cpp). One
-// layout on foot, one in a vehicle, one in the menus (bench.cpp says which).
+// virtual gamepad, which the game reads like any other (xinput.cpp). The
+// game thread publishes a snapshot for each input role.
 // The left half of the screen is a stick that appears under the finger, the
 // right half moves the camera, the rest are buttons. A real controller hides
 // it all and takes the virtual one's place; GTAIV_TOUCH=0 turns it off.
@@ -23,12 +23,6 @@
 namespace {
 
 using namespace touch;
-struct Context {
-  Layout layout;
-  Weapon weapon;
-  bool save, phone, call;
-};
-std::atomic<Context> g_context{{Menu, Weapon::Other, false, false, false}};
 constexpr int A = SDL_GAMEPAD_BUTTON_SOUTH, B = SDL_GAMEPAD_BUTTON_EAST, X = SDL_GAMEPAD_BUTTON_WEST,
               Y = SDL_GAMEPAD_BUTTON_NORTH, LS = SDL_GAMEPAD_BUTTON_LEFT_STICK,
               RS = SDL_GAMEPAD_BUTTON_RIGHT_STICK, LB = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
@@ -38,14 +32,14 @@ constexpr int A = SDL_GAMEPAD_BUTTON_SOUTH, B = SDL_GAMEPAD_BUTTON_EAST, X = SDL
 
 int PadButton(Action action) {
   switch (action) {
-    case Sprint: case Accept: return A;
+    case FlightFire: case Skip: case Sprint: case Accept: return A;
     case Reload: case Cancel: return B;
-    case Jump: case VehicleWeapon: return X;
+    case Jump: case AuxFire: case VehicleWeapon: return X;
     case Use: return Y;
     case Pickup: case Prev: case DriveBy: case DriveByLeft: case DriveByRight: return LB;
     case Cover: case Next: case Handbrake: return RB;
     case Crouch: case Horn: return LS;
-    case LookBack: return RS;
+    case ScopeZoom: case LookBack: return RS;
     case Pause: return START;
     case Camera: return BACK;
     case Up: return UP;
@@ -111,10 +105,10 @@ bool Arrow(Action a) {
 bool Primary(Action a) {
   return a == Sprint || a == Attack || a == WeaponCycle || a == VehicleWeapon || a == SteerLeft || a == SteerRight ||
          a == Gas || a == Brake || a == Handbrake || a == DriveByLeft || a == DriveByRight ||
-         a == LookBack || a == Use || a == Horn || a == Camera;
+         a == DriveBy || a == TrackAim || a == LookBack || a == Use || a == Horn || a == Camera;
 }
 // Draw the pedals locally so the two shapes remain distinct on all OS versions.
-UIImage* Pedal(CGFloat d, bool gas) {
+UIImage* DrawPedal(CGFloat d, bool gas) {
   UIGraphicsImageRenderer* renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d,d)];
   return [renderer imageWithActions:^(UIGraphicsImageRendererContext* ctx) {
     CGContextRef cg = ctx.CGContext;
@@ -173,8 +167,16 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
     v.layer.borderColor = UIColor.blackColor.CGColor;
     v.backgroundColor = [UIColor colorWithWhite:0 alpha:.15];
   }
+  if (!saving && [NSUserDefaults.standardUserDefaults boolForKey:@"TouchInk"]) {
+    v.layer.borderWidth = std::max<CGFloat>(2,d*.046);
+    v.layer.borderColor = UIColor.blackColor.CGColor;
+    v.layer.shadowColor = UIColor.blackColor.CGColor;
+    v.layer.shadowOffset = CGSizeZero;
+    v.layer.shadowRadius = 2;
+    v.layer.shadowOpacity = .9;
+  }
   for (UIView* child in v.subviews) [child removeFromSuperview];
-  UIImage* glyph = b.action==Gas || b.action==Brake ? Pedal(d,b.action==Gas) : [UIImage systemImageNamed:icon];
+  UIImage* glyph = b.action==Gas || b.action==Brake ? DrawPedal(d,b.action==Gas) : [UIImage systemImageNamed:icon];
   if (!glyph && b.action==Use) glyph = [UIImage systemImageNamed:@"rectangle.portrait.and.arrow.right"];
   if (!glyph && b.action==Horn) glyph = [UIImage systemImageNamed:@"speaker.wave.2.fill"];
   const bool large = Arrow(b.action) || b.action == Pause || b.action == More ||
@@ -248,6 +250,9 @@ struct Track {
   Action action = Count;
   bool map = false, multi = false, dragging = false;
   bool radar = false, stick = false, swiped = false, pointer = false, scroll = false, tapOnly = false;
+  bool guarded = false, radioHeld = false;
+  double repeatAt=0;
+  Pedal pedal;
   PhoneDrag drag;
   CGPoint start{}, last{}, at{};
   double began = 0;
@@ -271,7 +276,16 @@ struct Track {
   unsigned _backs;
   PhoneKeys _phoneKeys;
   MapZoom _zoom;
-  uint32_t _hud;
+  uint32_t _hud, _vehicle, _slot;
+  bool _roles, _assist, _combo, _secondFire, _raw, _preview, _ink;
+  Layout _rawOrigin;
+  ActivityType _activity;
+  double _sceneUntil;
+  Guide _guide;
+  uint64_t _lastFrame;
+  double _freshUntil;
+  UIImageView* _mark;
+  UIView* _liftKnob;
   RunGesture _run;
   CarHint _car;
   UIImageView* _carArrow;
@@ -289,6 +303,29 @@ struct Track {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _enabled = OptionOn("GTAIV_AUTO_AIM",false) && !OptionOn("GTAIV_NET_LAN",false);
     _manual = _enabled && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false);
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
+    _roles = ![prefs objectForKey:@"TouchRoles"] || [prefs boolForKey:@"TouchRoles"];
+    rolesEnabled.store(_roles);
+    _ink=[prefs boolForKey:@"TouchInk"];
+    _preview=[prefs boolForKey:@"TouchPreview"];
+    _assist = _roles && !OptionOn("GTAIV_NET_LAN",false) && (![prefs objectForKey:@"TouchChase"] || [prefs boolForKey:@"TouchChase"]);
+    _combo = _assist && !_preview && (![prefs objectForKey:@"TouchCombo"] || [prefs boolForKey:@"TouchCombo"]);
+    _secondFire = [prefs boolForKey:@"TouchSecondFire"];
+    _vehicle=noHandle;
+    _mark=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
+    _mark.bounds=CGRectMake(0,0,25,25);
+    _mark.layer.shadowOpacity=.95;
+    _mark.layer.shadowOffset=CGSizeZero;
+    _mark.layer.shadowRadius=2;
+    _mark.hidden=YES;
+    [self addSubview:_mark];
+    _liftKnob=[UIView new];
+    _liftKnob.userInteractionEnabled=NO;
+    _liftKnob.backgroundColor=UIColor.whiteColor;
+    _liftKnob.layer.borderColor=UIColor.blackColor.CGColor;
+    _liftKnob.layer.borderWidth=2;
+    _liftKnob.hidden=YES;
+    [self addSubview:_liftKnob];
     _carArrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowtriangle.down.fill"]];
     _carArrow.bounds = CGRectMake(0,0,15,12);
     _carArrow.tintColor = UIColor.whiteColor;
@@ -322,6 +359,10 @@ struct Track {
   _zoom = {};
   menuPointer.cancel();
   world.clear();
+  _aiming=false;
+  _guide={};
+  chase.issue();
+  _mark.hidden=_liftKnob.hidden=YES;
   _steering = 0;
   _enterAt = 0;
   _carArrow.hidden = YES;
@@ -342,31 +383,48 @@ struct Track {
 }
 
 - (void)refresh {
-  const bool phone = _layout == Phone && _phoneCall;
+  const bool phone = PhoneView(_layout) && _phoneCall;
   for (const auto& b : Buttons(_layout)) {
     UIView* v = _buttons[b.action];
-    v.hidden = !Visible(_layout,b.action,_expanded,_weapon != Weapon::Melee,_aiming,_save,_car.nearby,_hud);
+    v.hidden = !Visible(_layout,b.action,_expanded,Chasing(_layout) ? _weapon==Weapon::Gun : _weapon != Weapon::Melee,_aiming,_save,_car.nearby,_hud);
+    if (_layout==Scene && CACurrentMediaTime()>=_sceneUntil) v.hidden=YES;
+    if (_roles && _layout==Foot && b.action==Reload && _weapon==Weapon::Melee &&
+        !(_hud&(PromptB|InFight))) v.hidden=YES;
     if (b.action==Dial && (!phone || _onCall)) v.hidden=YES;
-    if (phone && (b.action==More || (_onCall && Arrow(b.action)))) v.hidden=YES;
+    if (phone && (b.action==More || (_onCall && b.action>=Up && b.action<=Right))) v.hidden=YES;
     if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
     if (phone && _onCall && (b.action == Accept || b.action == Close)) v.hidden = YES;
     if (v.hidden) continue;
     Button shown = b;
     if (_layout == Foot && b.action == Attack && _weapon == Weapon::Melee) shown.symbol = "figure.boxing";
+    if (_layout==Foot && b.action==Reload && (_hud&PromptB)) {
+      shown.symbol="b.circle"; shown.en="Action"; shown.ru="Действие";
+    }
     if (b.action==Pickup && (_hud&Brick)) {
       shown.en="Take brick"; shown.ru="Взять кирпич";
     }
     if (b.action==Cover && (_hud&InCover)) {
       shown.en="Leave"; shown.ru="Выйти"; shown.symbol="rectangle.portrait.and.arrow.right";
     }
+    if (b.action==DriveBy && (_hud&CopCar) && (_hud&PromptLB) && !(_hud&Fast)) {
+      shown.symbol="desktopcomputer"; shown.en="Computer"; shown.ru="Компьютер";
+    }
+    if (b.action==Use && GuardExit(_layout,_hud)) {
+      shown.en="Hold exit"; shown.ru="Зажми";
+    }
+    if (b.action==Nav && _raw) shown.symbol="arrow.uturn.backward";
     if (b.action == More && _expanded) shown.symbol = "xmark";
     if (b.action == Use && _layout == Foot && !_save && _car.nearby) { shown.symbol = "car.side.fill"; shown.en = "Enter"; shown.ru = "Сесть"; }
+    if (b.action==Use && _layout==Foot && (_hud&Taxi) && !_save) {
+      shown.symbol="car.side.fill"; shown.en="Hold taxi"; shown.ru="Такси";
+    }
     if (phone && b.action == Cancel && _onCall) {
       shown.en = "Hang up";
       shown.ru = "Отбой";
     }
-    const bool label = b.action==Pickup || b.action==Dial || (b.action==Attack && Throwable(_weapon));
-    Decorate(v,shown,_weapon,_save,_aiming,!_expanded && !label);
+    const bool label = (b.action==Use && (GuardExit(_layout,_hud) || (_hud&Taxi))) || b.action==Pickup || b.action==Dial || (b.action==Attack && Throwable(_weapon));
+    Decorate(v,shown,(b.action==Reload && (_hud&PromptB)) ? Weapon::Other : _weapon,
+             _save,_aiming,!_expanded && !label);
     if (phone && b.action == Accept) v.backgroundColor = [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95];
     if (phone && b.action == Cancel) v.backgroundColor = [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95];
   }
@@ -378,11 +436,18 @@ struct Track {
 }
 
 - (void)show:(Layout)layout {
+  const bool transfer=(_layout==DrivingPhone && PhoneDriving(layout)) ||
+                      (layout==DrivingPhone && PhoneDriving(_layout));
+  decltype(_tracks) kept;
+  if (transfer) for (auto [id,t]:_tracks) if (KeepPedal(t.action)) {
+    t.pedal={};
+    kept.emplace(id,t);
+  }
   [self releaseAll];
+  _tracks.swap(kept);
   if (_layout != layout) _expanded = layout == Phone && !_phoneCall;
   _layout = layout;
-  std::fprintf(stderr, "touch: layout=%s\n", layout == Menu ? "menu" : layout == Vehicle ? "vehicle" :
-               layout == Foot ? "foot" : _phoneCall ? "phone" : "navigation");
+  std::fprintf(stderr, "touch: layout=%d\n", int(layout));
   _area = Usable(self);
   _radius = StickRadius(self.bounds.size.height);
   _ring.layer.borderWidth = _radius * .115;
@@ -433,9 +498,22 @@ struct Track {
     t.start = t.last = t.at = [finger locationInView:self];
     t.began = now;
     t.action = [self hit:t.at];
-    if (t.action==Count && (_layout==Foot || _layout==Vehicle) && (_hud&Messages) &&
+    if (_roles && t.action==Count && !_expanded && (_hud&CanAct)) {
+      const auto p=[self normalized:t.at];
+      if (WeaponHit(p.x,p.y)) {
+        if (_layout==Foot && (_hud&Weapons)) t.action=WeaponCycle;
+        else if (Chasing(_layout) && (_hud&CarWeapons)) t.action=VehicleWeapon;
+      }
+    }
+    if ((_hud&Disabled) && t.action!=Pause) continue;
+    if (_layout==Scene && now>=_sceneUntil) {
+      _sceneUntil=now+3.;
+      [self refresh];
+      continue;
+    }
+    if (t.action==Count && (_layout==Foot || Riding(_layout) || _layout==Swim) && (_hud&Messages) &&
         MessageHit([self normalized:t.at])) t.action=Call;
-    if (t.action == Count && (_hud&Radar) && RadarHit(_layout==Phone ? Foot : _layout,t.at.x,t.at.y,self.bounds.size.width,self.bounds.size.height)) {
+    if (t.action == Count && (_hud&Radar) && RadarHit(PhoneView(_layout) ? Foot : _layout,t.at.x,t.at.y,self.bounds.size.width,self.bounds.size.height)) {
       t.radar = true;
       _tracks[(__bridge void*)finger] = t;
       continue;
@@ -459,7 +537,7 @@ struct Track {
         _zoom.update(std::hypot(first.at.x-t.at.x,first.at.y-t.at.y),(first.at.y+t.at.y)/2);
       } else if (!t.map) menuPointer.begin(point);
     }
-    if (_layout == Phone && _phoneCall) {
+    if (PhoneView(_layout) && _phoneCall && !KeepPedal(t.action)) {
       if (t.action==Dial) {
         _backs=0;
         _phoneKeys.select(Up);
@@ -473,16 +551,27 @@ struct Track {
       }
       if (t.action == Accept || t.action == Cancel || Arrow(t.action)) {
         _backs = 0;
-        if (Arrow(t.action)) _phoneKeys.push(t.action);
+        if (Arrow(t.action)) {
+          _phoneKeys.push(t.action);
+          t.repeatAt=now+.4;
+          _tracks[(__bridge void*)finger]=t;
+        }
         else if (t.action==Accept && !_onCall) _phoneKeys.confirm();
         else _phoneKeys.select(t.action);
         continue;
       }
       t.scroll = !_onCall && t.action == Count;
     }
-    t.stick = !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
+    t.guarded=(t.action==Use && GuardExit(_layout,_hud)) || t.action==Skip;
+    if (t.action==VehicleWeapon || t.action==LookBack || t.action==Camera) {
+      chase.issue();
+      _guide={};
+    }
+    if (t.action==Gas) t.pedal.armed=_combo && _guide.active;
+    t.stick = _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
+        (!PhoneDriving(_layout) || t.at.y>CGRectGetMidY(self.bounds)) && !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
     if (t.stick && std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) {
-      if (_layout != Foot || !_enabled || _weapon != Weapon::Gun) continue;
+      if (!(_layout==Foot && _enabled && _weapon==Weapon::Gun) && !(Chasing(_layout) && _assist)) continue;
       t.stick = false;
       t.tapOnly = true;
     }
@@ -494,25 +583,37 @@ struct Track {
       _ring.center = _knob.center = t.at;
       _ring.hidden = _knob.hidden = NO;
     }
-    if (t.action == Attack || (_layout == Foot && t.action == Reload && _weapon == Weapon::Melee)) {
+    if (t.action == Attack || (_layout == Foot && t.action == Reload && _weapon == Weapon::Melee &&
+        (!_roles || ((_hud&InFight) && sceneState.read().melee)))) {
       _run = {};
-      _combat.begin(now,_weapon,_enabled,_aiming,t.action == Reload);
+      if (!(t.action==Reload && (_hud&PromptB)))
+        _combat.begin(now,_weapon,_enabled && !(_roles && (_hud&InCover) && !_aiming),_aiming,t.action == Reload);
     }
     if (t.action == Sprint && _layout == Foot) {
       if (std::any_of(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.action == Sprint;}))
         continue;
-      if (_run.begin(now,!_aiming && !_save)) _until[Jump] = now + .105;
+      if (_run.begin(now,!_aiming && !_save && (_hud&CanAct))) _until[Jump] = now + .105;
     }
     if (t.action == Call || t.action == Nav) {
-      _showPhone = _layout != Phone;
+      const auto game = sceneState.read();
+      if (t.action==Nav && _roles && !PhoneView(_layout)) {
+        _raw=!_raw;
+        _rawOrigin=game.layout;
+        [self show:_raw ? Activity : game.layout];
+        _expanded=_raw;
+        [self refresh];
+        return;
+      }
+      _raw=false;
+      _showPhone = !PhoneView(_layout);
       _phoneCall = t.action == Call;
       _openingUntil = now + 1.25;
-      const auto game = g_context.load();
-      [self show:_showPhone ? Phone : game.layout];
+      const Layout panel=_phoneCall && _roles && PhoneDriving(game.layout) ? DrivingPhone : Phone;
+      [self show:_showPhone ? panel : PlayMode(game,_roles)];
       if (_phoneCall && !game.phone) _phoneKeys.push(Up);
       return;
     }
-    if (t.action==Use && _layout==Foot && _car.nearby && !_save && _aiming) {
+    if (t.action==Use && _layout==Foot && _car.nearby && !_save && _aiming && !(_hud&Taxi)) {
       // Y can be an alternate strike while locked on. Release the aim
       // input before issuing a single, separate vehicle entry press.
       world.clear();
@@ -526,6 +627,12 @@ struct Track {
       _enterAt=now+.10;
       continue;
     }
+    if (t.action==Use && _layout==Foot && (_hud&Taxi) && !_expanded && !_save && !(_hud&PromptY)) {
+      // Let the player hold Y for a passenger ride. Ignore incidental taps.
+      t.guarded=true;
+      _combat={};
+      world.clear();
+    }
     if (_save && t.action == Use) {
       _showPhone = true;
       _phoneCall = false;
@@ -533,7 +640,7 @@ struct Track {
       _until[Use] = now + .1;
       return;
     }
-    if (t.action != Count && t.action != Aim && t.action != WeaponCycle && t.action != Radio &&
+    if (!t.guarded && !(Driver(_layout) && (t.action==Gas || t.action==Brake)) && t.action != Count && t.action != Aim && t.action != WeaponCycle && t.action != Radio &&
         t.action != Attack && t.action != SteerLeft && t.action != SteerRight)
       _until[t.action] = now + .082;
     _tracks[(__bridge void*)finger] = t;
@@ -547,6 +654,10 @@ struct Track {
     Track& t = it->second;
     CGPoint prev = t.at;
     t.at = [finger locationInView:self];
+    if (t.repeatAt) {
+      if ([self hit:t.at]!=t.action) _tracks.erase(it);
+      continue;
+    }
     if (t.pointer) {
       if (t.map && !(_hud&CityMap)) { menuPointer.cancel(); continue; }
       if (t.multi) {
@@ -571,7 +682,30 @@ struct Track {
       continue;
     }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
-    if (t.action == Count && std::hypot(dx,dy) > 16) t.swiped = true;
+    if (std::hypot(dx,dy)>16) {
+      if (!t.swiped && (Chasing(_layout) || _layout==Pilot) && ((!t.stick && t.action==Count) ||
+          t.action==DriveBy || t.action==DriveByLeft)) {
+        chase.issue();
+        _guide={};
+      }
+      if (t.action==Count || t.action==TrackAim || t.action==DriveBy || t.action==DriveByLeft)
+        t.swiped=true;
+    }
+    if (Driver(_layout) && (t.action==Gas || t.action==Brake)) {
+      _until[t.action]=0;
+      auto hit=[self hit:t.at];
+      auto distance=[&](UIView* v){return std::hypot(t.at.x-v.center.x,t.at.y-v.center.y);};
+      if (hit==Gas || hit==Brake) {
+        UIView* v=_buttons[hit];
+        if (distance(v)>v.bounds.size.width*.5) hit=Count;
+      }
+      UIView* fire=_buttons[DriveBy];
+      if (hit==DriveBy) hit=Count;
+      if (hit==Count && fire && !fire.hidden && std::hypot(dx,dy)>=12 &&
+          Pedal::inside(distance(fire),fire.bounds.size.width*.5,t.pedal.fire)) hit=DriveBy;
+      t.pedal.move(t.action,hit,_guide.active,_combo);
+      continue;
+    }
     if (t.action == Aim && _manual && _weapon == Weapon::Gun && !t.swiped &&
         std::abs(dx) > 30 && std::abs(dx) > std::abs(dy)) {
       _combat.latched = true;
@@ -615,7 +749,27 @@ struct Track {
       continue;
     }
     if (t.stick) _ring.hidden = _knob.hidden = YES;
-    if (t.action == Sprint)
+    if (t.action==TrackAim || (CombatRole(_layout,_hud) && t.action==Count && !t.swiped &&
+        now-t.began<.36 && std::hypot(end.x-t.start.x,end.y-t.start.y)<=16)) {
+      if (!_assist || !CombatRole(_layout,_hud) || (_hud&NoAssist)) continue;
+      AimOrder order;
+      order.vehicle=_vehicle;
+      order.aspect=float(self.bounds.size.width/self.bounds.size.height);
+      if (t.action==Count) {
+        order.kind=AimOrder::Tap;
+        const auto p=[self normalized:end];
+        order.point={float(p.x),float(p.y)};
+      } else if (t.swiped) {
+        order.kind=AimOrder::Sector;
+        order.angle=std::atan2(end.x-t.start.x,t.start.y-end.y);
+      } else if (!_guide.active) order.kind=AimOrder::View;
+      chase.issue(order);
+      _guide={};
+      for (auto& [id,f]:_tracks) f.pedal={};
+      continue;
+    }
+    if (t.action==Radio && t.radioHeld) continue;
+    if (t.action == Sprint && _layout==Foot)
       _run.end(now,now-t.began,!_aiming && std::hypot(end.x-t.start.x,end.y-t.start.y)<22);
     if (t.action == Aim && !t.swiped) {
       _combat.latched = !_combat.latched;
@@ -648,15 +802,17 @@ struct Track {
 }
 
 - (void)tick {
-  const auto context = g_context.load();
+  const auto context = sceneState.read();
   const double now = CACurrentMediaTime();
   const bool callChanged = _onCall != context.call;
   _onCall = context.call;
   if (callChanged) {
     _phoneKeys = {};
     _backs = 0;
+    std::erase_if(_tracks,[](const auto& pair){ return pair.second.repeatAt || pair.second.scroll; });
   }
-  if (context.layout == Menu) {
+  if (_raw && (context.layout!=_rawOrigin || context.phone)) _raw=false;
+  if (context.layout == Menu || context.layout==Scene) {
     _showPhone = _phoneCall = false;
   } else if (context.phone && !_wasPhone) {
     _showPhone = _phoneCall = true;
@@ -664,11 +820,37 @@ struct Track {
     _showPhone = _phoneCall = false;
   }
   _wasPhone = context.phone && context.layout != Menu;
-  const Layout mode = _showPhone ? Phone : context.layout;
-  const Weapon weapon = mode == Foot ? context.weapon : Weapon::Other;
+  const Layout panel=_phoneCall && _roles && PhoneDriving(context.layout) ? DrivingPhone : Phone;
+  const Layout mode = _showPhone ? panel : _raw ? Activity : PlayMode(context,_roles);
+  const Weapon weapon = mode==Foot || Chasing(mode) ? context.weapon : Weapon::Other;
   const bool save = mode == Foot && context.save;
-  const auto car = mode == Foot ? world.nearby() : CarHint{};
-  const auto hud=touch::hudFlags.load();
+  const auto car = mode==Foot || mode==Swim ? context.car : CarHint{};
+  const auto hud=context.hud | (_assist ? 0u : uint32_t(NoAssist)) |
+                   (_secondFire ? uint32_t(SecondFire) : 0u);
+  if (mode==Scene && _sceneUntil && now>=_sceneUntil) {
+    _sceneUntil=0;
+    [self refresh];
+  }
+  if (_vehicle!=context.vehicle || _activity!=context.activity || ((_hud^hud)&Disabled) ||
+      (_roles && (_hud&CanAct) && !(hud&CanAct) && mode==_layout && !PhoneView(mode)))
+    [self releaseAll];
+  if ((Chasing(mode) || mode==Pilot) && (_slot!=context.slot || _weapon!=weapon || ((_hud^hud)&(CanAct|GunReady|NoAssist)))) {
+    chase.issue();
+    std::erase_if(_tracks,[](auto& pair) {
+      auto a=pair.second.action;
+      return a==DriveBy || a==DriveByLeft || a==TrackAim;
+    });
+    for (auto& [id,f]:_tracks) f.pedal={};
+    _until[DriveBy]=_until[DriveByLeft]=0;
+  }
+  _activity=context.activity;
+  _vehicle=context.vehicle;
+  const bool slotChanged=_slot!=context.slot;
+  _slot=context.slot;
+  if (_lastFrame!=context.frame) {
+    _lastFrame=context.frame;
+    _freshUntil=now+.2;
+  }
   if ((_hud^hud)&CityMap) {
     menuPointer.cancel();
     std::erase_if(_tracks,[](const auto& e){ return e.second.pointer; });
@@ -676,7 +858,7 @@ struct Track {
   const bool changed = hud!=_hud || _weapon != weapon || save != _save || car.nearby != _car.nearby;
   _hud=hud;
   _car = car;
-  if (_weapon != weapon) {
+  if (_weapon != weapon || (_roles && mode==Foot && slotChanged)) {
     world.clear();
     // A held punch must never become a gunshot or a thrown grenade.
     _combat = {};
@@ -694,7 +876,23 @@ struct Track {
   _save = save;
   if (mode != _layout || !CGRectEqualToRect(Usable(self),_area)) [self show:mode];
   else if (changed || callChanged) [self refresh];
-  if (weapon==Weapon::Gun && _enabled) {
+  const bool fresh=now<_freshUntil;
+  _guide=CombatRole(mode,hud) && _assist && fresh && (hud&CanAct) &&
+          !(hud&NoAssist) ? chase.guide() : Guide{};
+  _mark.hidden=!_guide.active;
+  if (!_mark.hidden) {
+    const bool arrow=!_guide.visible;
+    if (_mark.tag!=int(arrow)) {
+      _mark.tag=int(arrow);
+      _mark.image=[UIImage systemImageNamed:arrow ? @"arrowtriangle.up.fill" : @"circle"];
+    }
+    _mark.transform=arrow ? CGAffineTransformMakeRotation(_guide.direction) : CGAffineTransformIdentity;
+    _mark.center=arrow ? CGPointMake(self.bounds.size.width*(.5+.34*std::sin(_guide.direction)),
+                                     self.bounds.size.height*(.5-.32*std::cos(_guide.direction))) :
+                         CGPointMake(_guide.point.x*self.bounds.size.width,_guide.point.y*self.bounds.size.height);
+    _mark.tintColor=_guide.aligned ? [UIColor colorWithRed:.3 green:.85 blue:.81 alpha:1] : UIColor.whiteColor;
+  }
+  if (mode==Foot && weapon==Weapon::Gun && _enabled) {
     if (world.takeMiss()) { _combat.latched=false; world.clear(); }
     else if (world.latch()) _combat.latched=true;
   }
@@ -707,7 +905,7 @@ struct Track {
   }
   bool down[Count] = {};
   for (int i=0; i<Count; ++i) down[i] = _until[i] > now;
-  if (mode == Phone && _phoneCall) {
+  if (PhoneView(mode) && _phoneCall) {
     if (_backs && now >= _nextBack && context.phone && !context.call) {
       _phoneKeys.select(Cancel);
       _nextBack = now + .27;
@@ -716,27 +914,63 @@ struct Track {
     Action key = _phoneKeys.sample(now);
     if (key != Count) down[key] = true;
   }
-  Stick stick{};
+  Stick stick{}, rightStick{};
+  FlightAxes flight;
+  bool pedalFire=false;
+  _liftKnob.hidden=YES;
   double dx = 0, dy = 0;
   for (auto& [key,t] : _tracks) {
     if (t.radar || t.pointer || t.scroll || t.tapOnly) continue;
+    if (t.repeatAt) {
+      if (!_onCall && now>=t.repeatAt && _phoneKeys.pending.empty()) {
+        _phoneKeys.push(t.action);
+        t.repeatAt=now+.16;
+      }
+      continue;
+    }
     const Action a = t.action;
+    if (t.guarded && now-t.began<.45) continue;
+    if (t.guarded && a==Use && mode==Foot && !(_hud&Taxi)) continue;
+    if (_roles && a==Radio && now-t.began>.38) { t.radioHeld=true; down[Right]=true; }
+    if (a==Collective) {
+      UIView* disc=_buttons[a];
+      CGFloat r=disc.bounds.size.width*.36;
+      const auto pos=Move(t.at.x-disc.center.x,t.at.y-disc.center.y,r);
+      flight.move(pos.x,pos.y);
+      _liftKnob.bounds=CGRectMake(0,0,r*.53,r*.53);
+      _liftKnob.layer.cornerRadius=r*.265;
+      _liftKnob.center=CGPointMake(disc.center.x+r*pos.x,disc.center.y+r*pos.y);
+      _liftKnob.hidden=NO;
+    }
+    if (mode==Bike && (a==SteerLeft || a==SteerRight))
+      stick.y=AxisDead((t.at.y-t.start.y)/_radius);
+    if (Driver(mode) && a==Gas)
+      pedalFire|=t.pedal.sample(_combo && _guide.active && (!t.pedal.fire || _guide.aligned));
     // Keep the image under a tapping finger still until a drag is clear.
-    if (a == Count && !t.swiped && _enabled && weapon == Weapon::Gun && now-t.began < .36) continue;
+    if (a==Count && !t.swiped && now-t.began<.36 &&
+        ((mode==Foot && _enabled && weapon==Weapon::Gun) || (_assist && CombatRole(mode,hud)))) continue;
     if (a != Count && a != WeaponCycle && a != Radio) down[a] = true;
     if (t.stick) {
       // Anchor where the finger landed, just like the original release.
       stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius);
       _knob.center = CGPointMake(t.start.x+stick.x*_radius,t.start.y+stick.y*_radius);
+    } else if (mode==Activity && a==Count) {
+      rightStick=ActivityStick(_raw ? ActivityType::Generic : _activity,
+                               t.at.x-t.start.x,t.at.y-t.start.y,_radius);
     } else if (a == Count || a == Attack || a == Sprint || a == DriveBy || a == DriveByLeft || a == DriveByRight || a == RawTrigger) {
       dx += t.at.x-t.last.x;
       dy += t.at.y-t.last.y;
     }
     t.last = t.at;
   }
-  const bool melee = weapon == Weapon::Melee;
-  const auto combat = _combat.sample(now,weapon,_enabled,down[Aim],down[Attack] || (melee && down[Reload]),
-                                     touch::meleeTarget.load());
+  if (Driver(mode) && down[Brake]) {
+    down[Gas]=false;
+    for (auto& [id,t]:_tracks) t.pedal={};
+  } else if (pedalFire) down[DriveBy]=true;
+  const bool melee = mode==Foot && weapon==Weapon::Melee;
+  const bool blind=_roles && (hud&InCover) && !_combat.latched && !down[Aim];
+  const auto combat = _combat.sample(now,weapon,_enabled && !blind,down[Aim],down[Attack] || (melee && down[Reload]),
+                                     context.melee);
   if (_aiming != combat.aim) {
     _aiming = combat.aim;
     [self refresh];
@@ -756,6 +990,8 @@ struct Track {
       if ((t.action==DriveByLeft || t.action==DriveByRight) && now-t.began<.22)
         dx += (t.action==DriveByLeft ? -1 : 1)*dt*640.;
     }
+  }
+  if (mode==Vehicle || PhoneDriving(mode) || mode==DrivingPhone) {
     const int direction = int(down[SteerRight])-int(down[SteerLeft]);
     _steering = Steer(_steering,direction,dt);
     if (direction || (stick.x == 0 && _steering)) stick.x = _steering;
@@ -764,19 +1000,25 @@ struct Track {
   for (int i=0; i<Count; ++i) {
     const Action a = Action(i);
     const int button = PadButton(a);
-    if (down[i] && button >= 0 && !(melee && a == Reload)) buttons[button] = true;
+    if (down[i] && button>=0 && !(melee && a==Reload && (!_roles || !(hud&PromptB))))
+      buttons[button]=true;
     if (!_buttons[i] || _buttons[i].hidden) continue;
-    const bool lit = down[i] || (a == Aim && _aiming) || (a == Attack && (combat.strike != Strike::None || combat.fire));
+    const bool lit = (a==TrackAim && _guide.active) || down[i] || (a == Aim && _aiming) || (a == Attack && (combat.strike != Strike::None || combat.fire));
     const bool primary = !_expanded && Primary(a);
-    const CGFloat alpha = primary ? (lit ? 1. : .91) : lit || (save && a == Use) ? 1. : (mode == Phone || _expanded ? .88 : .62);
+    const CGFloat alpha = primary ? (lit ? 1. : .91) : lit || (save && a == Use) ? 1. : (PhoneView(mode) || _expanded ? .88 : .62);
     UIView* v = _buttons[i];
     if (std::abs(v.alpha-alpha) > .001 || lit != !CGAffineTransformIsIdentity(v.transform)) {
       v.alpha = alpha;
       v.transform = lit ? CGAffineTransformMakeScale(1.06,1.06) : CGAffineTransformIdentity;
-      v.backgroundColor = lit ? [UIColor colorWithRed:.05 green:.45 blue:.39 alpha:.94] :
+      if (_ink && !(save && a==Use)) {
+        v.layer.borderColor = (lit ? [UIColor colorWithRed:74./255 green:148./255 blue:160./255 alpha:1]
+                                   : UIColor.blackColor).CGColor;
+      }
+      v.backgroundColor = lit ? (_ink ? [UIColor colorWithWhite:0 alpha:.52] :
+                                        [UIColor colorWithRed:.05 green:.45 blue:.39 alpha:.94]) :
           primary ? [UIColor colorWithWhite:0 alpha:.15] :
-          mode == Phone && _phoneCall && a == Accept ? [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95] :
-          mode == Phone && _phoneCall && a == Cancel ? [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95] :
+          PhoneView(mode) && _phoneCall && a == Accept ? [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95] :
+          PhoneView(mode) && _phoneCall && a == Cancel ? [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95] :
           save && a == Use ? [UIColor colorWithRed:.43 green:.29 blue:0 alpha:.92] :
                             [UIColor colorWithWhite:.035 alpha:.56];
     }
@@ -788,11 +1030,23 @@ struct Track {
     case Strike::None: break;
   }
   const double ease = 1-std::exp(-dt*65);
-  const double speed = _aiming ? 990. : 640.;
+  const double speed = _aiming ? ((hud&Scope) ? 1700. : 990.) : 640.;
   _lookX += (std::clamp(dx/(dt*speed),-1.,1.)-_lookX)*ease;
   _lookY += (std::clamp(dy/(dt*speed),-1.,1.)-_lookY)*ease;
-  const Sint16 axes[] = {Axis(stick.x), Axis(stick.y), Axis(_lookX), Axis(_lookY),
-                         Trigger(down[Brake] || _aiming), Trigger(down[Gas] || down[RawTrigger] || combat.fire)};
+  if (mode==Activity) {
+    _lookX=rightStick.x;
+    _lookY=rightStick.y;
+  } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack]) {
+    _lookX=Correction(_guide.yaw,.02,.73);
+    _lookY=Correction(_guide.pitch,.02,.48);
+  }
+  if (mode==Pilot) {
+    buttons[LB]=flight.yaw<0;
+    buttons[RB]=flight.yaw>0;
+  }
+  const Sint16 axes[] = {Axis(stick.x),Axis(stick.y),Axis(_lookX),Axis(_lookY),
+    mode==Pilot ? Axis(-flight.lift*2-1) : Trigger(down[Brake] || _aiming),
+    mode==Pilot ? Axis(flight.lift*2-1) : Trigger(down[Gas] || down[RawTrigger] || combat.fire)};
   for (int i=0; i<SDL_GAMEPAD_BUTTON_COUNT; ++i) SDL_SetJoystickVirtualButton(g_pad,i,buttons[i]);
   for (int i=0; i<SDL_GAMEPAD_AXIS_COUNT; ++i) SDL_SetJoystickVirtualAxis(g_pad,i,axes[i]);
 }
@@ -854,9 +1108,6 @@ void GtaivTouchStart() {
   [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
 }
 
-void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, bool save, bool phone, bool call) {
-  g_context.store({!in_game || menu ? Menu : in_vehicle ? Vehicle : Foot, weapon, save, phone, call});
-}
 
 // Drag the same discs used in play. Store only normalized centres, so safe
 // areas, resolution changes and a different orientation don't move them offscreen.
@@ -864,7 +1115,8 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
 @end
 
 @implementation GtaivLayoutEditor {
-  UISegmentedControl* _modes;
+  UIButton* _modes;
+  Layout _editing;
   UIStackView* _bar;
   UIView* _canvas;
   NSMutableDictionary* _positions;
@@ -878,9 +1130,25 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
   _canvas = [[UIView alloc] initWithFrame:self.view.bounds];
   _canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
   [self.view addSubview:_canvas];
-  _modes = [[UISegmentedControl alloc] initWithItems:@[@"On foot",@"Drive",@"Menu",@"Phone"]];
-  _modes.selectedSegmentIndex = 0;
-  [_modes addTarget:self action:@selector(redraw) forControlEvents:UIControlEventValueChanged];
+  _modes=[UIButton buttonWithType:UIButtonTypeSystem];
+  _modes.showsMenuAsPrimaryAction=YES;
+  _modes.changesSelectionAsPrimaryAction=YES;
+  NSArray* labels=@[@"On foot",@"Vehicle (V1)",@"Menu",@"Phone",@"Car",@"Motorcycle",
+                    @"Boat",@"Helicopter",@"Passenger",@"Taxi / train",@"Swimming",
+                    @"Activities",@"Phone in car",@"Cutscene"];
+  NSMutableArray* choices=[NSMutableArray array];
+  __weak GtaivLayoutEditor* editor=self;
+  for (int i=0;i<LayoutCount;++i) {
+    UIAction* choice=[UIAction actionWithTitle:labels[i] image:nil identifier:nil handler:^(UIAction* action) {
+      GtaivLayoutEditor* target=editor;
+      if (!target) return;
+      target->_editing=Layout(i);
+      [target redraw];
+    }];
+    if (!i) choice.state=UIMenuElementStateOn;
+    [choices addObject:choice];
+  }
+  _modes.menu=[UIMenu menuWithChildren:choices];
   UIButton* reset = [UIButton buttonWithType:UIButtonTypeSystem];
   [reset setTitle:@"Reset" forState:UIControlStateNormal];
   [reset addTarget:self action:@selector(reset) forControlEvents:UIControlEventTouchUpInside];
@@ -920,7 +1188,7 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
 - (void)redraw {
   _bounds = Usable(_canvas);
   for (UIView* v in _canvas.subviews) [v removeFromSuperview];
-  Layout mode = Layout(_modes.selectedSegmentIndex);
+  Layout mode = _editing;
   for (const auto& b : Buttons(mode)) {
     UIView* v = Disc(_canvas,b,mode,_positions);
     Decorate(v,b,Weapon::Gun,false,false);
@@ -948,11 +1216,11 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
       return;
     }
   }
-  _positions[Key(Layout(_modes.selectedSegmentIndex),Action(v.tag))] =
+  _positions[Key(_editing,Action(v.tag))] =
       @[@((v.center.x-_bounds.origin.x)/_bounds.size.width), @((v.center.y-_bounds.origin.y)/_bounds.size.height)];
 }
 - (void)reset {
-  Layout mode = Layout(_modes.selectedSegmentIndex);
+  Layout mode = _editing;
   for (const auto& b : Buttons(mode)) [_positions removeObjectForKey:Key(mode,b.action)];
   [self redraw];
 }

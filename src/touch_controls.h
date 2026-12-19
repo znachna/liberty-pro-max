@@ -15,17 +15,27 @@ inline std::atomic<bool> loading{true};
 inline bool HideControls(bool screen, bool menu, bool inGame) {
   return screen || (!menu && !inGame);
 }
-inline std::atomic<bool> meleeTarget{false};
 inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};
 inline std::atomic<int> switchTarget{0};
 
-// Only plain flags cross from the game thread to UIKit.
+// The script announces its mini-game before the input switch. Store only
+// the type, never a pointer to the script thread.
+enum class ActivityType { Generic, Bowling, Pool, Hockey, Wrestling, Drinking };
+inline ActivityType ScriptActivity(std::string_view name) {
+  if (name=="tenpinbowl") return ActivityType::Bowling;
+  if (name=="pool_game") return ActivityType::Pool;
+  if (name=="air_hockey") return ActivityType::Hockey;
+  if (name=="arm_wrestling") return ActivityType::Wrestling;
+  if (name=="drinking") return ActivityType::Drinking;
+  return ActivityType::Generic;
+}
+inline std::atomic<ActivityType> currentActivity{ActivityType::Generic};
+
 enum HudFlag : uint32_t {
   Radar=1, Messages=2, Weapons=4, CarWeapons=8, CanCover=16, CanPick=32,
   CityMap=64, InCover=128, CanAct=256, Brick=512
 };
-inline std::atomic<uint32_t> hudFlags{0};
 inline bool PickupPrompt(const char16_t* text) {
   size_t n=0;
   while (n<600 && text[n]) ++n;
@@ -75,6 +85,18 @@ inline Stick Move(double x, double y, double radius) {
   if (!length) return {};
   const double scale = 1. / std::max(radius,length);
   return {x * scale, y * scale};
+}
+
+// Shorter right-stick travel for quick reversals. The script continues
+// to own strength, timing and the result of each attempt.
+inline Stick ActivityStick(ActivityType type,double x,double y,double radius) {
+  switch (type) {
+    case ActivityType::Wrestling: return Move(x,0,radius*.48);
+    case ActivityType::Bowling: return Move(x,y,radius*.76);
+    case ActivityType::Pool: return Move(x,y,radius*1.12);
+    case ActivityType::Hockey: return Move(x,y,radius*.7);
+    default: return Move(x,y,radius);
+  }
 }
 
 // Run acts immediately. Only a quick release arms the jump, so resuming

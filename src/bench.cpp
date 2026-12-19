@@ -35,13 +35,14 @@
 #include "touch_navigation.h"
 #include "touch_hud.h"
 #include "option.h"
-void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon weapon, bool save,
-                       bool phone, bool call);
+
 #endif
 
 namespace recomp::gen {
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+bool TouchVehicleExists(uint32_t handle);
+touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim);
 #endif
@@ -127,6 +128,66 @@ void TouchHelp(bool radar) {
     std::fprintf(stderr,"touch: radar=%d help=(%.4f,%.4f)\n",int(radar),
                  Float(Rd32(item+0x18)),Float(Rd32(item+0x1c)));
   }
+}
+
+uint32_t TouchOut(Ctx& c,uint32_t base,uint32_t hash,uint32_t arg) {
+  Wr32(base+kOut,0);
+  Native(c,base,hash,{arg,base+kOut});
+  return Rd32(base+kOut);
+}
+
+void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& flags) {
+  using namespace touch;
+  const auto car=TouchOut(c,base,0x1B067237,ped);
+  if (!TouchVehicleExists(car)) return;
+  ctx.vehicle=car;
+  const auto driver=TouchOut(c,base,0x22457083,car);
+  const auto model=TouchOut(c,base,0x5FF84497,car);
+  const bool pilot=uint8_t(Native(c,base,0x0FC40275,{ped}));
+  const bool bike=model && uint8_t(Native(c,base,0x57F46B33,{model}));
+  const bool train=uint8_t(Native(c,base,0x22434C20,{ped}));
+  ctx.layout=VehicleRole(model,driver==ped,pilot,bike,train);
+  if (pilot && OneOf(model,{"annihilator","buzzard"})) flags|=ArmedPilot;
+  if (pilot && model==ModelHash("buzzard")) flags|=Secondary;
+  if (ctx.layout==Road && OneOf(model,{"police","police2","noose","fbi","polpatriot","police3","police4"}))
+    flags|=CopCar;
+  if (ctx.weapon==Weapon::Thrown) flags|=ThrowReady;
+  if (Float(TouchOut(c,base,0x16DD2D00,car))>3.f) flags|=Fast;
+  if (ctx.weapon==Weapon::Gun && (ctx.slot==2 || ctx.slot==4 || ctx.layout==Passenger)) flags|=GunReady;
+  if (Rd8(0x018CB4D5)) flags|=NoAssist;
+}
+
+void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::Context& ctx,uint32_t flags) {
+  using namespace touch;
+  const auto request=chase.read();
+  if (request.kind==AimOrder::Idle) return;
+  Guide best{};
+  if ((flags&CanAct) && CombatRole(ctx.layout,flags) && !(flags&NoAssist) &&
+      request.vehicle==ctx.vehicle && !ctx.phone && !Rd8(0x018CB4D5)) {
+    for (auto candidate:TouchCandidates(player,request)) {
+      auto g=candidate.guide;
+      if (!g.active) break;
+      // The driver supplies the visibility check for a manually chosen car.
+      // No direct writes to the camera, player targets or weapon state.
+      uint32_t other=g.target;
+      if (g.car) {
+        if (!TouchVehicleExists(other)) continue;
+        other=TouchOut(c,base,0x22457083,other);
+        if (!other) continue;
+      }
+      if (other==ped || !uint8_t(Native(c,base,0x46531797,{other})) ||
+          uint8_t(Native(c,base,0x6A6B4F18,{other})) ||
+          uint8_t(Native(c,base,0x7D037B40,{other,ctx.vehicle}))) continue;
+      const bool seen=uint8_t(Native(c,base,0x1ADD68E8,{ped,other}));
+      // An off-screen threat can guide the camera, never fire by itself.
+      if ((g.visible && !seen) || (!g.visible && (request.acquired || request.turningFrames>=120))) continue;
+      g.aligned=g.visible && seen && std::abs(g.yaw)<.075f && std::abs(g.pitch)<.08f &&
+                uint8_t(Native(c,base,0x59471B11,{other}));
+      best=g;
+      break;
+    }
+  }
+  chase.finish(request,best);
 }
 
 uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle) {
@@ -247,13 +308,18 @@ void f_008A1860(Ctx& c) {
   const bool load = Rd8(0x018CB06C) != 0;
   if (load) {
     touch::loading = true;
+    touch::chase.issue();
     GtaivTouchScene(c,0,false);
-  } else if (++touch_frames % 3 == 0 || touch::loading.load()) {
+  } else if (++touch_frames % 3 == 0 || touch::loading.load() ||
+             touch::chase.read().kind!=touch::AimOrder::Idle) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
     const bool in_game = player_ped != 0;
     uint32_t flags=0;
+    touch::Context ctx;
+    const bool modern=touch::rolesEnabled.load();
+    ctx.slot=in_game ? Rd32(player_ped+0x2C8) : 0;
     const auto equipment=GtaivTouchEquipment(player_ped);
     const auto weapon=equipment.kind;
     // PRINT_HELP passes this HUD object to 008ABA20, which copies the
@@ -263,6 +329,7 @@ void f_008A1860(Ctx& c) {
     // checks it before drawing the phone, including incoming calls.
     const bool phone = in_game && Rd8(0x01792CB5);
     bool in_vehicle = false, menu = Rd8(0x010FC63F) != 0, call = false, controls = false;
+    uint32_t touchPlayerHandle=0, touchBase=0;
     if (in_game) {
       c.esp -= kSize;
       const uint32_t base = uint32_t(c.esp) & ~0xFu;
@@ -271,6 +338,9 @@ void f_008A1860(Ctx& c) {
           Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
       Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
       const auto handle=Rd32(base+kOut);
+      ctx.weapon=weapon;
+      touchPlayerHandle=handle;
+      touchBase=base;
       in_vehicle = (Native(c, base, IS_CHAR_IN_ANY_CAR, {handle}) & 0xFF) != 0;
       menu |= (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
       if (phone && !menu) call = (Native(c, base, IS_MOBILE_PHONE_CALL_ONGOING, {}) & 255) != 0;
@@ -279,12 +349,31 @@ void f_008A1860(Ctx& c) {
         if (radar) flags|=touch::Radar;
         TouchHelp(radar);
         if (Rd32(0x011FD3F4) || Rd8(0x011FD40C)) flags|=touch::Messages;
-        controls = !phone && !save && uint8_t(Native(c,base,IS_PLAYER_CONTROL_ON,{player})) &&
-                   !uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
+        ctx.layout=in_vehicle ? touch::Vehicle : touch::Foot;
+        const bool scene=uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
+        controls=!phone && !save && !scene && handle && uint8_t(Native(c,base,IS_PLAYER_CONTROL_ON,{player}));
+        if (modern) {
+          if (scene) ctx.layout=touch::Scene;
+          else if (handle && in_vehicle) TouchRole(c,base,handle,ctx,flags);
+          else if (Rd32(0x0120A680)) {
+            ctx.layout=touch::Activity;
+            ctx.activity=touch::currentActivity.load();
+          }
+          else if (handle && uint8_t(Native(c,base,0x75D21B78,{handle}))) ctx.layout=touch::Swim;
+          if (!scene) flags|=touch::Hints(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
+          if (ctx.slot==6) flags|=touch::Scope;
+        }
+        if (modern && !scene && !phone && !save && handle &&
+            uint8_t(Native(c,base,0x6A6B4F18,{handle}))) {
+          flags=touch::Disabled;
+          controls=false;
+        }
         if (controls) {
           flags|=touch::CanAct;
           flags|=equipment.buttons(in_vehicle);
-          if (!in_vehicle) {
+          if (ctx.layout==touch::Foot) {
+            if (modern && weapon==touch::Weapon::Melee && uint8_t(Native(c,base,0x68855BE7,{handle})))
+              flags|=touch::InFight;
             flags|=NearbyActions(c,base,player_ped,handle);
             if (weapon==touch::Weapon::Object) flags&=~(touch::CanPick|touch::Brick);
             else if (touch::PickupPrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668))))
@@ -293,29 +382,44 @@ void f_008A1860(Ctx& c) {
         }
       }
     }
+    ctx.phone=phone; ctx.call=call; ctx.save=save && ctx.layout==touch::Foot;
+    if (menu || !in_game) ctx.layout=touch::Menu;
     if (menu && Rd32(0x010FBF24)==3) flags|=touch::CityMap;
-    touch::hudFlags.store(flags);
+    if (in_game && !menu && modern && touch::overlayActive.load())
+      TouchGuide(c,touchBase,player_ped,touchPlayerHandle,ctx,flags);
+    else touch::chase.issue();
     static const bool check=OptionOn("GTAIV_TOUCH_CHECK",false);
-    static uint32_t lastFlags=~0u;
-    if (check && lastFlags!=flags) {
+    static uint32_t lastFlags=~0u,lastSlot=~0u;
+    static auto lastRole=touch::LayoutCount;
+    if (check && (lastFlags!=flags || lastSlot!=ctx.slot || lastRole!=ctx.layout)) {
       lastFlags=flags;
-      std::fprintf(stderr,"touch: hud=%03x weapon=%d controls=%d vehicle=%d\n",flags,int(weapon),int(controls),int(in_vehicle));
+      lastSlot=ctx.slot;
+      lastRole=ctx.layout;
+      std::fprintf(stderr,"touch: hud=%08x role=%d slot=%u weapon=%d controls=%d vehicle=%d\n",flags,
+                   int(ctx.layout),ctx.slot,int(weapon),int(controls),int(in_vehicle));
     }
-    GtaivTouchScene(c,controls && !in_vehicle ? player_ped : 0,equipment.tapAim());
+    const bool onFoot=ctx.layout==touch::Foot || ctx.layout==touch::Swim;
+    GtaivTouchScene(c,controls && onFoot ? player_ped : 0,ctx.layout==touch::Foot && equipment.tapAim());
+    ctx.car=touch::world.nearby();
+    if (modern && onFoot && controls && TouchVehicleExists(ctx.car.handle)) {
+      const auto model=TouchOut(c,touchBase,0x5FF84497,ctx.car.handle);
+      if (touch::OneOf(model,{"taxi","taxi2","cabby","rom"})) flags|=touch::Taxi;
+    }
+    ctx.hud=flags;
     // Like the lock-on hooks, require a ped in the player's target slot.
     // Without a lock, alternate punch (Y) could put the player in a car.
     const uint32_t target = in_game && !menu && !in_vehicle && !phone &&
         weapon == touch::Weapon::Melee ? Rd32(player_ped + 0x3A8) : 0;
     const bool person = target && (Rd32(target + 0x28) & 0x3C0) == 0xC0;
     const uint32_t state = person ? Rd32(target + 0xA84) : 0;
-    touch::meleeTarget = person && state != 1 && state != 2;
+    ctx.melee = person && state != 1 && state != 2 && (!modern || ctx.slot==0);
     c.eax = eax;
     c.ebx = ebx;
     c.esi = esi;
     c.edi = edi;
     c.ebp = ebp;
     c.esp = esp;
-    ::GtaivTouchContext(in_game, in_vehicle, menu, weapon, save, phone, call);
+    touch::sceneState.publish(ctx);
     touch::loading = touch::HideControls(load,menu,in_game);
   }
 #endif

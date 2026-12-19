@@ -2,6 +2,7 @@
 // thread only. All addresses refer to the 1.0.8.0 build in the manifest.
 #include "touch_world.h"
 #include "touch_controls.h"
+#include "touch_profiles.h"
 #include "hook_util.h"
 #include "runtime/runtime.h"
 #include <vector>
@@ -19,25 +20,27 @@ struct Entity {
   uint32_t addr, handle;
   WorldPoint pos;
 };
-WorldPoint Position(uint32_t entity) {
+WorldPoint EntityPosition(uint32_t entity) {
   const auto matrix = Rd32(entity+0x20);
   const auto at = matrix ? matrix+0x30 : entity+0x10;
   return {hook::RdF32(at),hook::RdF32(at+4),hook::RdF32(at+8)};
 }
 template<class Visitor>
-void Walk(uint32_t address, Visitor visit) {
+void Walk(uint32_t address, Visitor visit, uint32_t wanted=noHandle) {
   const auto pool = Rd32(address);
   if (!pool) return;
   const uint32_t base = Rd32(pool), flags = Rd32(pool+4), n = Rd32(pool+8), stride = Rd32(pool+12);
   const uint32_t minimum = address==pedPool ? 0xBB8 : 0x1358;
   if (!base || !flags || stride<minimum || n>8192 ||
       uint64_t(n)*stride+base>UINT32_MAX || uint64_t(flags)+n>UINT32_MAX) return;
-  for (uint32_t i=0; i<n; ++i) {
+  const uint32_t first=wanted==noHandle ? 0 : wanted>>8;
+  const uint32_t end=wanted==noHandle ? n : std::min(n,first+1);
+  for (uint32_t i=first; i<end; ++i) {
     const uint8_t tag = Rd8(flags+i);
-    if (tag & 0x80) continue;
+    if ((tag & 0x80) || (wanted!=noHandle && tag!=uint8_t(wanted))) continue;
     const uint32_t e = base+i*stride;
     if (!Rd32(e) || !Rd32(e+0x20)) continue;
-    visit(Entity{e,(i<<8)|tag,Position(e)});
+    visit(Entity{e,(i<<8)|tag,EntityPosition(e)});
   }
 }
 
@@ -45,9 +48,9 @@ void Walk(uint32_t address, Visitor visit) {
 // (+240) to form +200. 00415410 returns pixels, even though the script
 // wrapper compares them with 1. Use clip space before the viewport. This
 // is independent of Metal render scale, UIKit points and the display DPI.
-struct Camera {
+struct TouchViewMatrix {
   float m[4][4]{};
-  Camera() {
+  TouchViewMatrix() {
     const auto view = Rd32(0x011F8290);
     if (!view) return;
     for (int i=0;i<4;++i)
@@ -83,7 +86,7 @@ void CheckCamera(WorldPoint origin) {
   if (!view) return;
   const uint32_t vp = view+0x10;
   ScreenPoint point{};
-  const Camera camera;
+  const TouchViewMatrix camera;
   if (!camera.project(origin,point)) return;
   const float width = 2*hook::RdF32(vp+0x240);
   const float height = -2*hook::RdF32(vp+0x254);
@@ -118,7 +121,9 @@ CarHint FindCar(Ctx& c, WorldPoint origin) {
   });
   previous = chosen.addr ? chosen.handle : noHandle;
   if (!chosen.addr) return {};
-  return Camera{}.marker(origin,chosen.pos);
+  auto hint=TouchViewMatrix{}.marker(origin,chosen.pos);
+  hint.handle=chosen.handle;
+  return hint;
 }
 
 bool LiveOther(uint32_t player, uint32_t p) {
@@ -158,9 +163,9 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
   const uint32_t info = 0x0124A600+type*0x110;
   const float range = hook::RdF32(info+0x14);
   if (!(range>0 && range<=1000)) return 0;
-  const WorldPoint origin = Position(player);
+  const WorldPoint origin = EntityPosition(player);
   const bool center = !retry && !tap && wanted==noHandle;
-  const Camera camera;
+  const TouchViewMatrix camera;
   std::vector<Candidate> list;
   Walk(pedPool,[&](const Entity& ped) {
     if (wanted!=noHandle && ped.handle!=wanted) return;
@@ -169,7 +174,10 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
     if (!(d<=range*range)) return;
     float score = d;
     int priority=0;
-    if (!tap && wanted==noHandle) priority=Threat(player,ped.addr) ? 1 : 2;
+    if (!tap && wanted==noHandle) {
+      priority=Threat(player,ped.addr) ? 1 : 2;
+      if (retry && priority==2 && rolesEnabled.load()) return;
+    }
     if (tap || center) {
       // Use a capsule spanning the visible torso and legs, including
       // partial views at the top/bottom of the display.
@@ -224,6 +232,97 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
 }
 } // namespace
 
+bool TouchVehicleExists(uint32_t handle) {
+  if (handle==noHandle) return false;
+  bool found=false;
+  Walk(carPool,[&](const Entity&){ found=true; },handle);
+  return found;
+}
+
+// A vehicle lock is a camera request. Never enter the on-foot combat
+// tasks or write an entity pointer to the player's target slot.
+touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request) {
+  using namespace touch;
+  Candidates out{};
+  if (!player || request.kind==AimOrder::Idle || Rd8(0x018CB4D5)) return out;
+  if (request.vehicle==noHandle || (request.kind==AimOrder::Follow && request.target==noHandle)) return out;
+  Entity own{};
+  Walk(carPool,[&](const Entity& e) { own=e; },request.vehicle);
+  if (!own.addr) return out;
+  const TouchViewMatrix camera;
+  const auto slot=Rd32(player+0x2C8);
+  float maxRange=90.f;
+  if (Classify(slot)==Weapon::Gun) {
+    const auto type=Rd32(player+0x2B0+12*(slot+5));
+    if (type>=0x3C) return out;
+    const auto meters=hook::RdF32(0x0124A600+type*0x110+0x14);
+    if (!(meters>0 && meters<=1000)) return out;
+    maxRange=std::min(meters,maxRange);
+  }
+  const auto matrix=Rd32(own.addr+0x20);
+  const float forwardX=hook::RdF32(matrix+0x10),forwardY=hook::RdF32(matrix+0x14);
+  if (std::hypot(camera.m[0][3],camera.m[1][3])<.001f) return out;
+  const float facing=Bearing(forwardX,forwardY);
+  const float cameraAngle=Bearing(camera.m[0][3],camera.m[1][3]);
+  const bool follow=request.kind==AimOrder::Follow, tap=request.kind==AimOrder::Tap;
+  auto consider=[&](const Entity& e,bool car) {
+    if (follow && (request.car!=car || e.handle!=request.target)) return;
+    if (car) {
+      if (e.handle==own.handle || Rd32(e.addr+0x1354)==3) return;
+    } else if (!LiveOther(player,e.addr) || !Rd32(e.addr+0x224) ||
+               (!tap && !follow && !Threat(player,e.addr))) return;
+    const auto d=Distance2(own.pos,e.pos);
+    if (!(d>1.6f && d<maxRange*maxRange)) return;
+    const float bearing=Bearing(e.pos.x-own.pos.x,e.pos.y-own.pos.y);
+    const float relative=Wrap(bearing-cameraAngle);
+    const float error=request.kind==AimOrder::Sector ? Wrap(bearing-facing-request.angle) : relative;
+    if (!tap && !follow && std::abs(error)>.83f) return;
+    auto center=e.pos;
+    center.z+=car ? .25f : .24f;
+    ScreenPoint pixel{};
+    const bool visible=camera.project(center,pixel);
+    float score=d;
+    if (tap) {
+      if (!visible) return;
+      if (car) {
+        const float r=std::clamp(1.35f/std::sqrt(d),.046f,.17f);
+        const float hit=std::hypot((pixel.x-request.point.x)*request.aspect,
+                                   1.5f*(pixel.y-request.point.y));
+        if (hit>r) return;
+        score=1+hit;
+      } else {
+        auto bottom=e.pos,top=e.pos;
+        bottom.z-=.72f;top.z+=.72f;
+        ScreenPoint a=pixel,b=pixel;
+        if (!camera.project(bottom,a)) a=pixel;
+        if (!camera.project(top,b)) b=pixel;
+        score=BodyHit(request.point,a,b,request.aspect);
+        if (!(score>=0)) return;
+      }
+    } else if (!follow) score=std::abs(error)*40+std::sqrt(d);
+    Guide guide{};
+    guide.active=true;
+    guide.visible=visible;
+    guide.point=pixel;
+    guide.target=e.handle;
+    guide.car=car;
+    guide.direction=relative;
+    guide.yaw=visible ? (pixel.x-.5f)*1.65f : relative;
+    guide.pitch=visible ? (pixel.y-.5f)*1.35f : 0;
+    if (!std::isfinite(score) || !std::isfinite(guide.yaw) || !std::isfinite(guide.pitch)) return;
+    auto it=std::find_if(out.begin(),out.end(),[&](const auto& v){return v.score>score;});
+    if (it!=out.end()) {
+      std::move_backward(it,out.end()-1,out.end());
+      *it={guide,score};
+    }
+  };
+  // Scan once on acquisition. Tracking reads just two generation-checked slots.
+  const auto wanted=follow ? request.target : noHandle;
+  if (!follow || !request.car) Walk(pedPool,[&](const Entity& e){ consider(e,false); },wanted);
+  if (tap || (follow && request.car)) Walk(carPool,[&](const Entity& e){ consider(e,true); },wanted);
+  return out;
+}
+
 // Same CPedWeapons slot lookup as 0099A918. The held model at +2DC
 // exists for regular guns too. It must never override the selected slot.
 touch::Equipment GtaivTouchEquipment(uint32_t player) {
@@ -249,7 +348,7 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   }
   Ctx c = live;
   c.esp = (uint32_t(c.esp)-32u)&~15u;
-  const auto origin=Position(player);
+  const auto origin=EntityPosition(player);
   CheckCamera(origin);
   touch::world.nearby(FindCar(c,origin));
   if (pick && canAim) {

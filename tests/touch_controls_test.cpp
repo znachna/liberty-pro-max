@@ -94,7 +94,7 @@ int main() {
     int count = 0;
     for (const auto& b : Buttons(l)) {
       count += Visible(l,b.action,false,false,false,false);
-      CHECK(Visible(l,b.action,true,false,false,false));
+      CHECK(Visible(l,b.action,true,false,false,false) == (b.action!=ScopeZoom));
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
@@ -240,8 +240,71 @@ int main() {
     c.latched = true;
     CHECK(c.sample(4,Weapon::Gun,enabled,false,false).aim);
   }
+  CHECK(ScriptActivity("pool_game")==ActivityType::Pool);
+  CHECK(ScriptActivity("tenpinbowl")==ActivityType::Bowling);
+  CHECK(ScriptActivity("unknown")==ActivityType::Generic);
+  CHECK(ActivityStick(ActivityType::Wrestling,60,55,73).y==0);
+  CHECK(ActivityStick(ActivityType::Bowling,0,32,73).y>ActivityStick(ActivityType::Pool,0,32,73).y);
+  CHECK(WeaponHit(.92,.11) && !WeaponHit(.5,.11));
+  CHECK(Pedal::inside(56,48,true) && !Pedal::inside(56,48,false));
+  CHECK(!Visible(Foot,Attack,true,true,true,false,false,Disabled));
+  CHECK(!Visible(Pilot,AuxFire,true,false,false,false,false,ArmedPilot));
+  CHECK(Visible(Pilot,AuxFire,false,false,false,false,false,ArmedPilot|Secondary));
+  CHECK(!Visible(Pilot,TrackAim,true,false,false,false,false,NoAssist|ArmedPilot));
+  CHECK(!Visible(Boat,TrackAim,true,false,false,false,false,ThrowReady));
+  CHECK(Visible(Boat,DriveBy,false,false,false,false,false,ThrowReady));
+  CHECK(VehicleRole(ModelHash("taxi"),false,false,false,false)==Transit);
+  CHECK(VehicleRole(ModelHash("taxi"),true,false,false,false)==Road);
+  CHECK(VehicleRole(ModelHash("dinghy"),true,false,false,false)==Boat);
+  CHECK(VehicleRole(0,true,true,false,false)==Pilot);
+  CHECK(VehicleRole(0,true,false,true,false)==Bike);
+  CHECK(VehicleRole(0,false,true,false,false)==Passenger);
+  CHECK(VehicleRole(0,false,false,false,true)==Transit);
+  CHECK(GuardExit(Pilot,0) && GuardExit(Road,Fast) && !GuardExit(Road,0));
+  CHECK(PhoneDriving(Bike) && !PhoneDriving(Boat));
+  CHECK(KeepPedal(Gas) && !KeepPedal(DriveBy) && !KeepPedal(Use));
+  CHECK(PlayMode(Context{Pilot},false)==Vehicle && PlayMode(Context{Swim},false)==Foot);
+  CHECK(!Visible(Pilot,FlightFire,true,false,false,false,false,0));
+  CHECK(Visible(Pilot,FlightFire,false,false,false,false,false,ArmedPilot));
+  CHECK(Visible(Foot,ScopeZoom,false,true,true,false,false,Scope|CanAct));
+  CHECK(Visible(DrivingPhone,Gas,false,false,false,false));
+  CHECK(!Visible(DrivingPhone,DriveBy,false,false,false,false));
+  CHECK(Hints(u"~PAD_A~ ~PAD_RB~")== (PromptA|PromptRB));
+  for (auto mode:{Road,Bike,Boat,Passenger}) {
+    CHECK(Visible(mode,TrackAim,false,true,false,false,false,GunReady));
+    CHECK(!Visible(mode,TrackAim,true,true,false,false,false,GunReady|NoAssist));
+    CHECK(!Visible(mode,DriveByLeft,false,true,false,false,false,GunReady));
+    CHECK(Visible(mode,DriveByLeft,false,true,false,false,false,GunReady|SecondFire));
+    CHECK(Visible(mode,VehicleWeapon,false,false,false,false,false,CarWeapons));
+  }
+  FlightAxes f;
+  f.move(.4,-1); CHECK(f.yaw==1 && f.lift==1);
+  f.move(.29,.01); CHECK(f.yaw==1 && f.lift==0);
+  f.move(.1,1); CHECK(f.yaw==0 && f.lift==-1);
+  Pedal pedal;
+  Action key=Gas;
+  pedal.move(key,DriveBy,true,true); CHECK(!pedal.sample(true));
+  pedal.move(key,Gas,true,true);
+  pedal.move(key,DriveBy,true,true); CHECK(key==Gas && pedal.sample(true));
+  CHECK(!pedal.sample(false) && !pedal.sample(true));
+  pedal.move(key,Gas,true,true);
+  pedal.move(key,Brake,true,true); CHECK(key==Brake && !pedal.sample(true));
+  pedal.move(key,DriveBy,true,true); CHECK(!pedal.sample(true));
+  Chase lock;
+  lock.issue(AimOrder{AimOrder::Tap});
+  auto last=lock.read();
+  lock.issue();
+  lock.finish(last,Guide{true});
+  CHECK(!lock.guide().active && lock.read().kind==AimOrder::Idle);
+  lock.issue(AimOrder{AimOrder::Sector});
+  lock.finish(lock.read(),Guide{true,false});
+  CHECK(lock.read().turningFrames==1 && !lock.read().acquired);
+  lock.finish(lock.read(),Guide{true,true});
+  CHECK(lock.read().acquired && lock.read().turningFrames==0);
+  CHECK(Correction(.01,.02,.7)==0 && Correction(-2,.02,.7)==-.7);
   for (auto [w,h] : {std::pair{1158.,756.}, {1127.,710.}, {1014.,720.}, {1356.,970.}, {970.,670.}, {795.,361.}}) {
-    for (auto l : {Foot,Vehicle,Menu,Phone}) {
+    for (int index=0;index<LayoutCount;++index) {
+      const auto l=Layout(index);
       bool seen[Count] = {};
       for (auto b : Buttons(l)) {
         auto p = Place(l,b,w,h);

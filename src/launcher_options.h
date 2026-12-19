@@ -360,11 +360,20 @@ inline NSArray<NSArray<NSString*>*>* TouchExtras() {
   return @[
     @[@"Touch auto-aim (on foot, single player)", @"AutoAim"],
     @[@"Auto-switch on kill while aiming", @"AutoSwitchOnKill"],
-    @[@"Manual target switching (swipe the aim button)", @"ManualTargetSwitch"]
+    @[@"Manual target switching (swipe the aim button)", @"ManualTargetSwitch"],
+    @[@"Context controls and separate vehicle layouts", @"TouchRoles"],
+    @[@"Aim in vehicles (single player)", @"TouchChase"],
+    @[@"Vehicle target indicator only", @"TouchPreview"],
+    @[@"Slide from gas to fire on a locked target", @"TouchCombo"],
+    @[@"Second fire button above steering", @"TouchSecondFire"],
+    @[@"High contrast touch icons", @"TouchInk"]
   ];
 }
 inline void RegisterTouchDefaults(NSUserDefaults* d) {
-  for (NSArray* row in TouchExtras()) [d registerDefaults:@{row[1] : @YES}];
+  for (NSArray* row in TouchExtras()) {
+    const bool on=![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchSecondFire"] && ![row[1] isEqual:@"TouchInk"];
+    [d registerDefaults:@{row[1] : @(on)}];
+  }
 }
 
 // Whether a file is in a game folder (`rel` below it, with backslashes, as

@@ -63,8 +63,8 @@ deleting the app or changing teams.
 
 ### iPad touch controls
 
-Open **Game → Edit touch layout** in the launcher. Choose On foot, Drive,
-Menu or Phone, drag the buttons and tap Done. Reset restores the selected
+Open **Game → Edit touch layout** in the launcher. Choose a layout from
+the menu, drag the buttons and tap Done. Reset restores the selected
 layout. Cancel discards the edits. Connecting a controller hides the overlay.
 
 - During touch play the mini-map and its rings sit at the upper left.
@@ -84,11 +84,30 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
 - In a vehicle, slide between the left and right arrows to steer or use
   the left stick for fine turns. Slide between gas and brake on the right.
   Hold brake to reverse after stopping. The handbrake sits above the pedals.
-  The two buttons above steering fire and nudge the camera to that side.
-  Drag to adjust. Exit and Look back sit above the handbrake, with Horn
-  and Camera above them. Tap Weapon beside Camera to cycle the
-  available vehicle weapons. Hold the same button for headlights.
-  The button remains available while driving even with just one weapon.
+  Drag vertically on a steering arrow to lean on a bike. In a boat use
+  the left stick with the pedals. Tap Weapon to cycle or hold it for lights.
+  Hold Exit for 0.45 seconds at speed or in a helicopter.
+- **Vehicle targeting** is experimental. Tap a person or occupied car,
+  tap Target to find an enemy in the direction of the camera, or drag it
+  towards a sector relative to the vehicle. Drag down for the rear.
+  Tap empty space or drag the camera to release. Selecting never fires.
+  The game determines firing arcs. A marker cannot guarantee a clear shot.
+- Hold Fire and drag for manual fire. For combined fire, acquire a target,
+  hold Gas and slide onto Fire when the marker is centred. Move back to Gas
+  to stop firing. Release to end both inputs. Braking, losing alignment
+  or losing the target interrupts combined fire. No combined gesture with
+  thrown items, in multiplayer, or as a passenger.
+- In a helicopter use the left stick for tilt. Move the right control
+  vertically for lift and horizontally for yaw. Armed models have separate
+  weapon buttons. The pilot gets a target indicator only.
+- Hold the taxi action near a cab for passenger entry. Expand **…** for
+  normal Y. The transit layout exposes direction and confirmation keys.
+  When swimming, use the left stick, Swim, Climb and the nearby boarding
+  action. Tap during a cutscene to reveal controls, then hold Skip.
+- In activities, drag on either half to operate the corresponding stick.
+  The controller panel under **…** provides direct buttons for scripted
+  events. Use the return arrow to leave it. During a road or bike call,
+  steering and pedals remain available. Hold a phone arrow to repeat it.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. A bed icon appears at a save prompt. A car button
   appears above Fire near a usable vehicle. Its white rim arrow points
@@ -116,8 +135,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   someone explicitly or centring the crosshair on them takes precedence.
   Automatic selection prefers the nearest character marked as an enemy
   or targeting the player, then the nearest eligible person in range,
-  even outside the camera view. Automatic retries after a kill use the
-  same threat ranking without treating the old crosshair as manual aim.
+  even outside the camera view. In the new profile, touch retries
+  after a kill only consider threats.
   Tap a visible person to select them without firing. Tap empty space
   to leave aim, or drag to look around.
   Fire alone can also aim for you.
@@ -125,7 +144,14 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Weapon appears when the inventory has an alternative to fists.
   Tap Weapon to cycle forward or swipe left to cycle back. Hold Weapon for
   0.38 seconds and release to reload a gun, or use Reload under **…**.
-- **Extras** contains Touch auto-aim, Auto-switch on kill and Manual
+- In **Extras**, disable **Context controls and separate vehicle layouts**
+  for the original vehicle profile with two directional fire buttons. Its
+  saved positions remain under Vehicle (V1). Disable **Aim in vehicles**
+  for manual fire, or enable **Vehicle target indicator only** to keep
+  the marker without camera correction or combined fire. Sliding to fire
+  has a separate switch. The additional fire button and high contrast
+  outlines default to off.
+- **Extras** also contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot
   in single player with ordinary firearms. The game chooses eligible
   targets. Scoped, heavy and thrown weapons do not use this aim assist.

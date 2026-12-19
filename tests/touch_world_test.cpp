@@ -9,6 +9,8 @@
 namespace recomp {
 namespace gen {
 touch::Equipment GtaivTouchEquipment(uint32_t);
+bool TouchVehicleExists(uint32_t);
+touch::Candidates TouchCandidates(uint32_t,const touch::AimOrder&);
 void GtaivTouchScene(const Ctx&, uint32_t, bool);
 void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
 }
@@ -93,6 +95,39 @@ int main() {
   Wr32(info+0x14,bits(30));
   Wr32(behind+0x1834,bits(-2));
   Wr32(front+0x1834,bits(8));
+  {
+    Wr32(car+0x1814,bits(1));
+    touch::AimOrder order;
+    CHECK(TouchVehicleExists(0) && !TouchVehicleExists(1) && !TouchVehicleExists(touch::noHandle));
+    order.vehicle=0;
+    order.kind=touch::AimOrder::Sector;
+    order.angle=touch::pi;
+    auto pick=[&]{ return TouchCandidates(player,order)[0].guide; };
+    CHECK(!pick().active);
+    Wr32(behind+0x264,0x80000);
+    auto rear=pick();
+    CHECK(rear.active && !rear.visible && !rear.aligned && rear.target==256);
+    order.kind=touch::AimOrder::Follow;
+    order.target=rear.target;
+    Wr8(tags+1,1);
+    CHECK(!pick().active);
+    Wr8(tags+1,0);
+    Wr32(behind+0x264,0);
+    order.kind=touch::AimOrder::Tap;
+    order.point={.5f,.5f};
+    CHECK(!pick().active);
+    order.point={.7f,.5f};
+    CHECK(pick().active && pick().visible && pick().target==512);
+    Wr32(info+7*0x110+0x14,bits(4));
+    CHECK(!pick().active);
+    Wr32(info+7*0x110+0x14,bits(30));
+    Wr32(front+0xA84,2);
+    CHECK(!pick().active);
+    Wr32(front+0xA84,0);
+    order.vehicle=touch::noHandle;
+    CHECK(!pick().active);
+    Wr32(car+0x1814,0);
+  }
   auto nearest = [&] {
     Wr32(player+0x3A8,0);
     world.nearest();
@@ -115,6 +150,9 @@ int main() {
   CHECK(Rd32(player+0x3A8)==behind);
   Wr32(front+0x1830,bits(3.2f));
   Wr32(behind+0x264,0);
+  Wr32(player+0x3A8,0);
+  GtaivTouchAcquire(c,player,true);
+  CHECK(Rd32(player+0x3A8)==0); // no bystander after a kill
   blocked=behind;
   CHECK(nearest()==front);
   denied=front;

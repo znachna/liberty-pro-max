@@ -101,10 +101,11 @@ int main() {
     [NSFileManager.defaultManager removeItemAtPath:install error:nil];
     // NSRegistrationDomain is shared by all suites in a process. Switch
     // from the TV defaults to the touch defaults after the TV assertions.
-    check(TouchExtras().count == 3,"three touch aim options");
+    check(TouchExtras().count == 9,"touch options");
     NSUserDefaults* ipad = [[NSUserDefaults alloc] initWithSuiteName:[suite stringByAppendingString:@"-touch"]];
     RegisterMobileDefaults(ipad, false);
-    for (NSArray* row in TouchExtras()) check([ipad boolForKey:row[1]], "iPad touch settings on");
+    for (NSArray* row in TouchExtras()) check([ipad boolForKey:row[1]] ==
+        (![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchSecondFire"] && ![row[1] isEqual:@"TouchInk"]), "iPad touch defaults");
     ApplyOptions(ipad);
     for (const char* key : {"GTAIV_AUTO_AIM","GTAIV_AUTO_SWITCH_ON_KILL","GTAIV_MANUAL_TARGET_SWITCH"})
       check(getenv(key) && std::strcmp(getenv(key),"1") == 0,key);

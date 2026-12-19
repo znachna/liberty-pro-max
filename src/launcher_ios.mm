@@ -351,6 +351,9 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     sw.on = [_d boolForKey:key];
     if ([key isEqual:@"AutoSwitchOnKill"] || [key isEqual:@"ManualTargetSwitch"])
       sw.enabled = [_d boolForKey:@"AutoAim"];
+    if ([key isEqual:@"TouchChase"] || [key isEqual:@"TouchSecondFire"]) sw.enabled=[_d boolForKey:@"TouchRoles"];
+    if ([key isEqual:@"TouchPreview"]) sw.enabled=[_d boolForKey:@"TouchRoles"] && [_d boolForKey:@"TouchChase"];
+    if ([key isEqual:@"TouchCombo"]) sw.enabled=![_d boolForKey:@"TouchPreview"] && [_d boolForKey:@"TouchRoles"] && [_d boolForKey:@"TouchChase"];
     sw.accessibilityIdentifier = key;
     [sw addTarget:self action:@selector(switched:) forControlEvents:UIControlEventValueChanged];
     cell.accessoryView = sw;
@@ -387,7 +390,8 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 
 - (void)switched:(UISwitch*)sw {
   [_d setBool:sw.on forKey:sw.accessibilityIdentifier];
-  if ([sw.accessibilityIdentifier isEqual:@"AutoAim"])
+  if ([sw.accessibilityIdentifier isEqual:@"AutoAim"] || [sw.accessibilityIdentifier isEqual:@"TouchRoles"] ||
+      [sw.accessibilityIdentifier isEqual:@"TouchChase"] || [sw.accessibilityIdentifier isEqual:@"TouchPreview"])
     [self.table reloadSections:[NSIndexSet indexSetWithIndex:kExtrasSection] withRowAnimation:UITableViewRowAnimationNone];
 }
 

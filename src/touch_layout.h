@@ -5,11 +5,15 @@
 #include <span>
 
 namespace touch {
-enum Layout { Foot, Vehicle, Menu, Phone };
+enum Layout { Foot, Vehicle, Menu, Phone, Road, Bike, Boat, Pilot, Passenger, Transit, Swim, Activity, DrivingPhone, Scene, LayoutCount };
+constexpr bool Driver(Layout m) { return m==Road || m==Bike || m==Boat; }
+constexpr bool Chasing(Layout m) { return Driver(m) || m==Passenger; }
+constexpr bool Riding(Layout m) { return Chasing(m) || m==Pilot || m==Transit || m==Vehicle; }
+constexpr bool PhoneView(Layout m) { return m==Phone || m==DrivingPhone; }
 enum Action {
   Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
   Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
-  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, VehicleWeapon, Dial, Count
+  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, VehicleWeapon, Dial, TrackAim, Collective, Skip, FlightFire, ScopeZoom, AuxFire, Count
 };
 
 // Use the old overlay's diameter scale. Coordinates are in the usable
@@ -40,6 +44,7 @@ constexpr Button foot[] = {
     {Crouch, 2110, 250, 75, "figure.cooldown", "Crouch", "Присесть", "LS"},
     {WeaponCycle, 2570, 1450, 109, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
     {RawTrigger, 1920, 250, 70, "circle.inset.filled", "Trigger", "Курок", "RT"},
+    {ScopeZoom,2140,577,90,"plus.magnifyingglass","Zoom","Зум","RS"},
     toolsPause, toolsCall, toolsMore, fallback};
 constexpr Button vehicle[] = {
     {Gas, 2565, 250, 144, "pedal.accelerator.fill", "Gas", "Газ", "RT"},
@@ -80,10 +85,77 @@ constexpr Button phone[] = {
     {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""},
     {More, 560, 1920, 64, "dpad.fill", "Keys", "Кнопки", ""}, pauseButton};
 
+// Keep V1 enum values and position keys unchanged. Each of the following
+// profiles has its own editor page. Pick existing button definitions by id.
+template<size_t N> constexpr Button From(const Button (&list)[N], Action a) {
+  for (auto b:list) if (b.action==a) return b;
+  return {};
+}
+constexpr Button exitRide{Use,2578,1175,94,"rectangle.portrait.and.arrow.right","Exit","Выйти","Y"};
+constexpr Button trackAim{TrackAim,2300,577,101,"scope","Target","Цель",""};
+constexpr Button rideFire{DriveBy,2565,577,117,"burst.fill","Fire","Огонь","LB"};
+constexpr Button brakeLever{Handbrake,2300,885,109,"parkingsign.circle.fill","Handbrake","Ручник","RB"};
+constexpr Button look{LookBack,2578,885,105,"arrow.uturn.backward","Rear","Назад","RS"};
+constexpr Button horn{Horn,2300,1175,88,"speaker.wave.2.fill","Horn","Сигнал","LS"};
+constexpr Button rideGear{VehicleWeapon,2300,1450,95,"arrow.left.arrow.right","Weapon","Оружие","X"};
+constexpr Button secondaryFire{DriveByLeft,166,577,112,"burst.fill","Fire","Огонь","LB"};
+constexpr Button road[] = {
+  From(vehicle,Gas),From(vehicle,Brake),From(vehicle,SteerLeft),From(vehicle,SteerRight),
+  brakeLever,look,horn,exitRide,rideGear,From(vehicle,Camera),From(vehicle,Radio),
+  {Accept,2010,1175,90,"a.circle","Action","Действие","A"},
+  {Cancel,2010,885,90,"b.circle","Back","Назад","B"},
+  trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
+constexpr Button boat[] = {
+  From(vehicle,Gas),From(vehicle,Brake),look,exitRide,rideGear,From(vehicle,Camera),
+  From(vehicle,Radio),trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
+constexpr Button pilot[] = {
+  {Collective,2400,385,260,"arrow.up.and.down.and.arrow.left.and.right","Lift / turn","Тяга / курс",""},
+  {FlightFire,2510,857,121,"burst.fill","Fire","Огонь","A"},
+  {AuxFire,2220,857,98,"bolt.fill","Secondary","Доп.","X"},
+  {TrackAim,2220,1175,95,"scope","Bearing","Курс",""},exitRide,
+  From(vehicle,Camera),From(vehicle,Radio),toolsPause,toolsCall,toolsMore,fallback};
+constexpr Button passenger[] = {
+  trackAim,rideFire,exitRide,rideGear,look,From(vehicle,Camera),From(vehicle,Radio),
+  {Accept,2550,250,128,"checkmark","OK","Выбор","A"},
+  {Cancel,2300,250,98,"arrow.backward","Back","Назад","B"},
+  toolsPause,toolsCall,toolsMore,fallback};
+constexpr Button transit[] = {
+  exitRide,From(vehicle,Camera),{Accept,2550,250,128,"checkmark","OK","Выбор","A"},
+  {Cancel,2300,250,98,"arrow.backward","Back","Назад","B"},
+  {Up,430,755,92,"chevron.up","Up","Вверх",""},{Down,430,243,92,"chevron.down","Down","Вниз",""},
+  From(menu,Left),From(menu,Right),From(vehicle,VehicleWeapon),From(vehicle,Radio),
+  toolsPause,toolsCall,toolsMore};
+constexpr Button swim[] = {
+  {Sprint,2560,250,146,"figure.pool.swim","Swim","Плыть","A"},
+  {Jump,2578,577,122,"arrow.up.to.line","Climb","Вылезти","X"},
+  {Use,2578,885,119,"sailboat.fill","Board","Сесть","Y"},
+  From(foot,Pickup),toolsPause,toolsCall,toolsMore,fallback};
+constexpr Button activity[] = {
+  From(menu,Accept),From(menu,Cancel),From(menu,Jump),From(menu,Use),
+  From(menu,Up),From(menu,Down),From(menu,Left),From(menu,Right),
+  From(menu,Prev),From(menu,Next),
+  {Gas,2480,1050,90,"r2.button.roundedbottom.horizontal","RT","RT",""},
+  {Brake,2150,920,90,"l2.button.roundedbottom.horizontal","LT","LT",""},
+  From(vehicle,Camera),toolsPause,toolsMore,fallback};
+constexpr Button drivingPhone[] = {
+  From(vehicle,Gas),From(vehicle,Brake),From(vehicle,SteerLeft),From(vehicle,SteerRight),
+  From(phone,Up),From(phone,Down),From(phone,Left),From(phone,Right),From(phone,Accept),
+  From(phone,Cancel),From(phone,Close),From(phone,Dial),toolsPause,From(phone,Nav)};
+constexpr Button scene[] = {{Skip,2520,240,100,"forward.end.fill","Skip","Пропуск","A"},toolsPause};
+
 inline std::span<const Button> Buttons(Layout mode) {
   switch (mode) {
     case Foot: return foot;
     case Vehicle: return vehicle;
+    case Road: case Bike: return road;
+    case Pilot: return pilot;
+    case Boat: return boat;
+    case Passenger: return passenger;
+    case Transit: return transit;
+    case Swim: return swim;
+    case Activity: return activity;
+    case DrivingPhone: return drivingPhone;
+    case Scene: return scene;
     case Phone: return phone;
     default: return menu;
   }
@@ -96,8 +168,8 @@ inline Position Place(Layout mode, const Button& b, double width, double height)
   const double unit = std::min(width/2732.,height/2048.);
   const double pitch = std::max(45./182.,unit*1.135);
   double x = b.x*width/2732.;
-  if (mode==Vehicle && b.x<800 && b.y<1550) x = b.x*pitch;
-  if ((mode==Vehicle || mode==Foot) && b.x>1800) x = width-(2732-b.x)*pitch;
+  if ((mode==Vehicle || Driver(mode) || mode==DrivingPhone) && b.x<800 && b.y<1550) x = b.x*pitch;
+  if ((Riding(mode) || mode==Foot || mode==DrivingPhone || mode==Swim) && b.x>1800) x = width-(2732-b.x)*pitch;
   return {std::clamp(x, r, width - r),
           std::clamp((2048 - b.y) * height / 2048., r, height - r), r};
 }

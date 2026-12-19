@@ -1,7 +1,7 @@
 #pragma once
 
 #include "touch_layout.h"
-#include "touch_controls.h"
+#include "touch_profiles.h"
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -163,13 +163,35 @@ struct PhoneDrag {
 // HUD_RADAR is drawn relative to the whole display. Keep its tap area
 // circular in points, independent of render resolution and safe insets.
 inline bool RadarHit(Layout mode, double x, double y, double w, double h) {
-  return (mode==Foot || mode==Vehicle) && w>0 && h>0 &&
+  return (mode!=Menu && !PhoneView(mode) && mode!=Scene) && w>0 && h>0 &&
          std::hypot(x-.083*w,y-.164*h) <= .107*h;
 }
 inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save, bool car = false, uint32_t hud = Weapons|CarWeapons|CanAct) {
   if (a == Pause && l!=Menu) return !(hud & Radar);
+  if (l==Scene) return a==Skip;
+  if (hud&Disabled) return false;
+  if (a==ScopeZoom && !(hud&Scope)) return false;
+  if (a==AuxFire && !(hud&Secondary)) return false;
+  if (a==TrackAim && ((hud&NoAssist) || !CombatRole(l,hud))) return false;
+  if (a==FlightFire && !(hud&ArmedPilot)) return false;
+  if (Chasing(l) && a==DriveByLeft && (!(hud&SecondFire) || !(hud&GunReady))) return false;
   if (a == Pause || a == More || expanded) return true;
-  if (l == Phone) return a==Accept || a==Cancel || a==Close || a==Nav ||
+  if (l==DrivingPhone && KeepPedal(a)) return true;
+  if (l==Swim) return a==Sprint || a==Jump || (a==Use && (car || (hud&PromptY))) || (a==Pickup && (hud&PromptLB));
+  if (l==Activity) return a==Accept || a==Cancel || a==Use || a==Jump || a==Gas || a==Brake || a==Nav;
+  if (l==Transit) return a==Use || a==Accept || a==Cancel || (a>=Up && a<=Right) || a==VehicleWeapon;
+  if (l==Pilot) return a==TrackAim || a==AuxFire || a==Collective || a==Use || a==Camera || (a==FlightFire && (hud&ArmedPilot));
+  if (Chasing(l)) {
+    if (a==DriveByLeft) return (hud&SecondFire) && (hud&GunReady);
+    if (a==TrackAim) return hud&GunReady;
+    if (a==Accept) return hud&PromptA;
+    if (a==Cancel) return hud&PromptB;
+    if (a==VehicleWeapon) return hud&CarWeapons;
+    if (a==DriveBy) return (hud&(GunReady|PromptLB|ThrowReady)) || gun;
+    if (a==Horn) return l!=Bike;
+    return a!=Nav && a!=Radio;
+  }
+  if (PhoneView(l)) return a==Accept || a==Cancel || a==Close || a==Nav ||
                           a==Dial || (a>=Up && a<=Right);
   if (l == Menu) return a == Nav;
   if (a == Call) return true;
@@ -178,7 +200,13 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
            a == Use || a == Horn || a == LookBack || a == Camera ||
            a == DriveByLeft || a == DriveByRight || (a == VehicleWeapon && (hud&CarWeapons));
   if (save) return a == Use;
-  if (!(hud&CanAct)) return false;
+  if (a==Use && (hud&PromptY)) return true;
+  if (a==Jump && (hud&PromptX)) return true;
+  if (a==Reload && ((hud&PromptB) || (!gun && (hud&InFight)))) return true;
+  if (a==Pickup && (hud&PromptLB)) return true;
+  if (a==Cover && (hud&PromptRB)) return true;
+  if (!(hud&CanAct)) return a==Sprint && (hud&PromptA);
+  if (a==ScopeZoom && (hud&Scope)) return aiming;
   return a==Attack || a==Sprint || (a==Use && car) ||
          (a==WeaponCycle && (hud&Weapons)) || (a==Pickup && (hud&CanPick)) ||
          (a==Aim && gun) || (a==Cover && (aiming || (hud&(CanCover|InCover))));

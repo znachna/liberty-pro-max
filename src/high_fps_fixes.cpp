@@ -41,6 +41,12 @@
 
 #include "hook_util.h"
 #include "option.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS && !TARGET_OS_TV
+#include "touch_controls.h"
+#endif
+#endif
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -312,12 +318,20 @@ bool g_minigame_capped;
 }  // namespace
 void hook_00B4F179(Ctx& c) {
   static const bool on = OptionOn("GTAIV_MINIGAME_30FPS", true);
-  if (on && c.eax) {
+  bool readName=on;
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  readName=true;
+  touch::currentActivity=touch::ActivityType::Generic;
+#endif
+  if (readName && c.eax) {
     const char* p = reinterpret_cast<const char*>(GPtr(c.eax + 0x70));  // scrThread's program name
     std::string name(p, strnlen(p, 24));
     for (char& ch : name) ch = char(std::tolower(uint8_t(ch)));
-    g_minigame_capped = name == "pool_game" || name == "air_hockey" || name == "arm_wrestling" ||
-                        name == "tenpinbowl" || name == "drinking";
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+    touch::currentActivity=touch::ScriptActivity(name);
+#endif
+    g_minigame_capped = on && (name == "pool_game" || name == "air_hockey" || name == "arm_wrestling" ||
+                        name == "tenpinbowl" || name == "drinking");
   }
   Wr32(0x0120A680, Rd32(0x0120A680) + 1);  // the flags of add are not used: ret follows
 }

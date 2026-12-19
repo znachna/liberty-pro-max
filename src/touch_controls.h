@@ -9,6 +9,11 @@ namespace touch {
 // Only the UIKit overlay publishes touch intent. A physical pad can produce
 // exactly the same LT value but must keep its own aim settings.
 inline std::atomic<bool> overlayActive{false};
+// Start hidden, before the first call from the game loop.
+inline std::atomic<bool> loading{true};
+inline bool HideControls(bool screen, bool menu, bool inGame) {
+  return screen || (!menu && !inGame);
+}
 inline std::atomic<bool> meleeTarget{false};
 inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};

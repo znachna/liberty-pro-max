@@ -116,13 +116,21 @@ namespace {
 // the emulated drive, never edit the install or the user's mod in place.
 std::string TouchHud(const std::string& path, const std::string& redirected) {
   static thread_local bool resolving = false;
-  constexpr std::string_view suffix = "\\common\\data\\hud.dat";
-  if (resolving || path.size()<suffix.size() ||
-      strcasecmp(path.c_str()+path.size()-suffix.size(),suffix.data()) ||
-      !OptionOn("GTAIV_TOUCH",true)) return {};
+  constexpr std::string_view suffixes[] = {
+      "\\common\\data\\hud.dat", "\\common\\data\\frontend_pc.dat", "\\common\\data\\frontend.dat"};
+  if (resolving) return {};
+  size_t index=0;
+  for (auto suffix : suffixes) {
+    if (path.size()>=suffix.size() &&
+        !strcasecmp(path.c_str()+path.size()-suffix.size(),suffix.data())) break;
+    ++index;
+  }
+  if (index==std::size(suffixes) || !OptionOn("GTAIV_TOUCH",true)) return {};
+  const std::string filename = std::string(suffixes[index].substr(suffixes[index].rfind('\\')+1));
   static std::mutex mutex;
   std::lock_guard lock(mutex);
-  static std::string cached;
+  static std::string entries[std::size(suffixes)];
+  auto& cached=entries[index];
   if (!cached.empty()) return cached;
   resolving = true;
   const auto source = recomp::HostPath(redirected.empty() ? path : redirected);
@@ -130,17 +138,17 @@ std::string TouchHud(const std::string& path, const std::string& redirected) {
   std::ifstream in(source,std::ios::binary);
   if (!in) return {};
   std::string data((std::istreambuf_iterator<char>(in)),{});
-  if (!touch::PlaceHud(data)) return {};
+  if (!(index==0 ? touch::PlaceHud(data) : touch::LargerMenu(data))) return {};
   auto dir = std::filesystem::path(recomp::DataDir()) / "drive_c" / ".lpm-touch";
   std::error_code ec;
   std::filesystem::create_directories(dir,ec);
   if (ec) return {};
-  std::ofstream out(dir/"hud.dat",std::ios::binary);
+  std::ofstream out(dir/filename,std::ios::binary);
   out << data;
   out.close();
   if (!out) return {};
-  std::fprintf(stderr,"touch: upper-left radar HUD loaded\n");
-  return cached = "C:\\.lpm-touch\\hud.dat";
+  std::fprintf(stderr,"touch: %s loaded (%s)\n",filename.c_str(),index ? "larger menu" : "upper-left radar");
+  return cached = "C:\\.lpm-touch\\" + filename;
 }
 #endif
 

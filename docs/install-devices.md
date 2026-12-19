@@ -68,6 +68,9 @@ Menu or Phone, drag the buttons and tap Done. Reset restores the selected
 layout. Cancel discards the edits. Connecting a controller hides the overlay.
 
 - During touch play the mini-map and its rings sit at the upper left.
+  Tap the mini-map to pause, on foot or in a car. Touch controls hide
+  during loading. Menu rows, help and legend text have 16% taller letters
+  and 8% more width, with the original row spacing.
   The game reads a separate HUD file generated from the current install
   or mod, leaving the source unchanged. Pause, **…** and Phone sit beside it.
 - Drag on the left to move. The centre stays at the first touch. Hold
@@ -79,7 +82,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Hold brake to reverse after stopping. The handbrake sits above the pedals.
   The two buttons above steering fire and nudge the camera to that side.
   Drag to adjust. Exit and Look back sit above the handbrake, with Horn
-  and Camera above them.
+  and Camera above them. Tap Weapon beside Camera to cycle the
+  available vehicle weapons. Hold the same button for headlights.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. A bed icon appears at a save prompt. A car button
   appears above Fire near a usable vehicle. Its white rim arrow points
@@ -98,8 +102,12 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   follow-ups require a live target. **Run** acts as dodge in melee stance.
   The extra controls include manual Kick and Aim.
 - With a gun, press **Aim** once to stay aimed and again to release.
-  Swipe on Aim to cycle targets. With touch auto-aim enabled, the closest
-  eligible person in range has priority even outside the camera view.
+  Swipe on Aim to cycle targets. With touch auto-aim enabled, tapping
+  someone explicitly or centring the crosshair on them takes precedence.
+  Automatic selection prefers the nearest character marked as an enemy
+  or targeting the player, then the nearest eligible person in range,
+  even outside the camera view. Automatic retries after a kill use the
+  same threat ranking without treating the old crosshair as manual aim.
   Tap a visible person to select them without firing. Drag to look around.
   Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.

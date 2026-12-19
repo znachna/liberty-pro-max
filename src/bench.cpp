@@ -148,7 +148,7 @@ void hook_005B6C3C(Ctx& c) {
   c.esp += 4;
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   touch::MenuPointer::Event event;
-  if (!touch::menuPointer.poll(Rd8(0x010FC63F) != 0, event)) return;
+  if (!touch::menuPointer.poll(!touch::loading.load() && Rd8(0x010FC63F) != 0, event)) return;
   // 00405CD0 stores the render size and reciprocals used by GET_MOUSE_POSITION.
   const int w = Rd32(0x01752068), h = Rd32(0x01752054);
   if (w < 1 || h < 1 || w > 16384 || h > 16384) return;
@@ -174,7 +174,13 @@ void f_008A1860(Ctx& c) {
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   // Refresh the action button soon after a weapon switch or leaving a car.
   static uint32_t touch_frames = 0;
-  if (++touch_frames % 3 == 0) {
+  // The title frontend can transiently report active while the load
+  // artwork is still up. Always let the load flag win.
+  const bool load = Rd8(0x018CB06C) != 0;
+  if (load) {
+    touch::loading = true;
+    GtaivTouchScene(c,0,false);
+  } else if (++touch_frames % 3 == 0 || touch::loading.load()) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
@@ -216,6 +222,7 @@ void f_008A1860(Ctx& c) {
     c.ebp = ebp;
     c.esp = esp;
     ::GtaivTouchContext(in_game, in_vehicle, menu, weapon, save, phone, call);
+    touch::loading = touch::HideControls(load,menu,in_game);
   }
 #endif
   const Scene& s = Config();

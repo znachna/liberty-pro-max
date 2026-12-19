@@ -17,6 +17,17 @@ int main() {
              "[CRT]\n  HUD_RADAR 0.022,0.059  keep\nHUD_HELP_MESSAGE 0.215,0.135 keep");
   const auto once=hud;
   CHECK(PlaceHud(hud) && hud==once);
+  std::string menu="MID_middle_text_size 0.25 0.50\r\nMID_slider_bar_size 0.5 0.2\n"
+                   "SAV_TEXT_SIZE 0.25 0.50 # keep\nHLP_help_text_size invalid";
+  CHECK(LargerMenu(menu));
+  CHECK(menu=="MID_middle_text_size 0.27000 0.58000\r\nMID_slider_bar_size 0.5 0.2\n"
+              "SAV_TEXT_SIZE 0.27000 0.58000 # keep\nHLP_help_text_size invalid");
+  CHECK(loading.load() && HideControls(true,false,true) && HideControls(false,false,false));
+  CHECK(HideControls(true,true,false) && HideControls(true,true,true));
+  CHECK(!HideControls(false,false,true) && !HideControls(false,true,false));
+  CHECK(RadarHit(Foot,96,124,1158,756) && RadarHit(Vehicle,96,124,1158,756));
+  CHECK(!RadarHit(Menu,96,124,1158,756) && !RadarHit(Phone,96,124,1158,756));
+  CHECK(!RadarHit(Foot,100,600,1158,756) && !RadarHit(Foot,262,60,1158,756));
   CHECK(Trigger(false) == -32768 && Trigger(true) == 32767);
   CHECK(StickRadius(756) == 73);
   CHECK(Move(0,0,73).x == 0);
@@ -52,7 +63,7 @@ int main() {
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
-    if (l == Vehicle) CHECK(count == 14);
+    if (l == Vehicle) CHECK(count == 15);
     if (l == Phone) CHECK(count <= 6);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
@@ -63,7 +74,7 @@ int main() {
   CHECK(!Visible(Foot,Use,false,true,true,false,true));
   CHECK(!Visible(Foot,Reload,false,true,true,false));
   CHECK(Visible(Foot,Reload,true,true,true,false));
-  for (auto a : {Use, Camera, Horn, Gas, Brake, Handbrake, LookBack, DriveByLeft, DriveByRight})
+  for (auto a : {Use, Camera, VehicleWeapon, Horn, Gas, Brake, Handbrake, LookBack, DriveByLeft, DriveByRight})
     CHECK(Visible(Vehicle,a,false,false,false,false));
   CHECK(Steer(0,1,.05) > .39 && Steer(0,1,.05) < .41);
   CHECK(Steer(.25,-1,.05)<0 && Steer(.25,0,.05)==0);

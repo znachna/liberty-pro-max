@@ -40,7 +40,7 @@ int PadButton(Action action) {
   switch (action) {
     case Sprint: case Accept: return A;
     case Reload: case Cancel: return B;
-    case Jump: return X;
+    case Jump: case VehicleWeapon: return X;
     case Use: return Y;
     case Pickup: case Prev: case DriveBy: case DriveByLeft: case DriveByRight: return LB;
     case Cover: case Next: case Handbrake: return RB;
@@ -109,7 +109,7 @@ bool Arrow(Action a) {
   return a == SteerLeft || a == SteerRight || (a >= Up && a <= Right);
 }
 bool Primary(Action a) {
-  return a == Sprint || a == Attack || a == WeaponCycle || a == SteerLeft || a == SteerRight ||
+  return a == Sprint || a == Attack || a == WeaponCycle || a == VehicleWeapon || a == SteerLeft || a == SteerRight ||
          a == Gas || a == Brake || a == Handbrake || a == DriveByLeft || a == DriveByRight ||
          a == LookBack || a == Use || a == Horn || a == Camera;
 }
@@ -160,7 +160,7 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
   UIColor* white = UIColor.whiteColor;
   const CGFloat d = v.bounds.size.width;
   const bool primary = compact && Primary(b.action);
-  v.layer.cornerRadius = compact && b.action == WeaponCycle ? d * .18 : d / 2;
+  v.layer.cornerRadius = compact && (b.action == WeaponCycle || b.action == VehicleWeapon) ? d * .18 : d / 2;
   v.layer.borderWidth = saving ? 2.5 : 1.3;
   v.layer.borderColor = (saving ? UIColor.systemYellowColor : [white colorWithAlphaComponent:.85]).CGColor;
   v.backgroundColor = saving ? [UIColor colorWithRed:.43 green:.29 blue:0 alpha:.92] :
@@ -243,7 +243,7 @@ UIView* Disc(UIView* host, const Button& b, Layout mode, NSDictionary* positions
 
 struct Track {
   Action action = Count;
-  bool stick = false, swiped = false, pointer = false, scroll = false, tapOnly = false;
+  bool radar = false, stick = false, swiped = false, pointer = false, scroll = false, tapOnly = false;
   PhoneDrag drag;
   CGPoint start{}, last{}, at{};
   double began = 0;
@@ -416,6 +416,11 @@ struct Track {
     t.start = t.last = t.at = [finger locationInView:self];
     t.began = now;
     t.action = [self hit:t.at];
+    if (t.action == Count && RadarHit(_layout,t.at.x,t.at.y,self.bounds.size.width,self.bounds.size.height)) {
+      t.radar = true;
+      _tracks[(__bridge void*)finger] = t;
+      continue;
+    }
     if (t.action == More || (t.action == Nav && _layout == Menu)) {
       _expanded = !_expanded;
       [self refresh];
@@ -525,6 +530,11 @@ struct Track {
     const Track t = it->second;
     _tracks.erase(it);
     const CGPoint end = [finger locationInView:self];
+    if (t.radar) {
+      if (!t.swiped && now-t.began<.4 && std::hypot(end.x-t.start.x,end.y-t.start.y)<=16)
+        _until[Pause] = now+.105;
+      continue;
+    }
     if (t.pointer) { menuPointer.end([self normalized:end]); continue; }
     if (t.scroll) {
       if (_onCall) continue;
@@ -620,7 +630,7 @@ struct Track {
   Stick stick{};
   double dx = 0, dy = 0;
   for (auto& [key,t] : _tracks) {
-    if (t.pointer || t.scroll || t.tapOnly) continue;
+    if (t.radar || t.pointer || t.scroll || t.tapOnly) continue;
     const Action a = t.action;
     // Keep the image under a tapping finger still until a drag is clear.
     if (a == Count && !t.swiped && _enabled && weapon == Weapon::Gun && now-t.began < .36) continue;
@@ -732,6 +742,14 @@ struct Track {
     std::fprintf(stderr,"touch: compact driving + tap selection %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
         top.bounds.size.width,top.bounds.size.height,OptionOn("GTAIV_AUTO_AIM",false),
         OptionOn("GTAIV_AUTO_SWITCH_ON_KILL",false),OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false));
+  }
+  if (touch::loading.load()) {
+    if (!self.view.hidden) {
+      [self.view releaseAll];
+      self.view.hidden = YES;
+      std::fprintf(stderr,"touch: hidden during loading\n");
+    }
+    return;
   }
   self.view.hidden = NO;
   [self.view tick];

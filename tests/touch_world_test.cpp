@@ -11,8 +11,9 @@ void GtaivTouchScene(const Ctx&, uint32_t, bool);
 void GtaivTouchAcquire(const Ctx&, uint32_t, bool);
 }
 constexpr uint32_t player=0x40000, behind=0x42000, front=0x44000, car=0x60000;
-constexpr uint32_t view=0x80000, info=0x82000, tags=0x30000;
-static uint32_t blocked, denied;
+constexpr uint32_t view=0x80000, info=0x0124A600, tags=0x30000;
+static uint32_t blocked, denied, invalidate;
+static int queries;
 static bool driveable=true;
 static int errors;
 #define CHECK(expr) do { if (!(expr)) { ++errors; std::fprintf(stderr,"%d: %s\n",__LINE__,#expr); } } while (0)
@@ -20,10 +21,11 @@ static uint32_t bits(float v) { return std::bit_cast<uint32_t>(v); }
 uint64_t TouchWorldCall(Ctx& c, gaddr address, std::initializer_list<uint64_t> args) {
   const auto a=args.begin();
   switch (address) {
-    case 0x008DDEB0: return info;
     case 0x00B21050: return driveable;
     case 0x00998D90:
-      CHECK(c.ecx==player+0xE7C);
+      CHECK(c.ecx==player+0xE7C && a[3]==c.esp && !Rd8(a[3]));
+      ++queries;
+      if (a[1]==invalidate) Wr8(tags+2,33);
       return a[1]!=denied;
     case 0x00999010: return a[0]==blocked;
     case 0x009CBE30:
@@ -45,6 +47,7 @@ static void pool(uint32_t slot,uint32_t pool,uint32_t base,uint32_t flags,int co
     Wr32(entity+0x20,entity+0x1800);
     Wr8(entity+0x24,0x20);
     Wr32(entity+0x28,0xC0);
+    Wr32(entity+0x224,entity+0x1500);
   }
 }
 } // namespace recomp
@@ -59,6 +62,8 @@ int main() {
   Ctx c{};
   c.esp=0x20000;
   touch::overlayActive=true;
+  touch::loading=false;
+  Wr32(player+0xE7C,player);
   pool(0x018CB03C,0x31000,player,tags,3);
   pool(0x01252CD0,0x32000,car,tags+16,1);
   Wr32(0x011F8290,view);
@@ -79,6 +84,21 @@ int main() {
     return Rd32(player+0x3A8);
   };
   CHECK(nearest()==behind);
+  // Marked enemies and people actively targeting the player outrank
+  // bystanders. A deliberate centre hit wins until an automatic retry.
+  Wr32(front+0x264,0x80000);
+  CHECK(nearest()==front);
+  Wr32(front+0x264,0);
+  Wr32(front+0x3A8,player);
+  CHECK(nearest()==front);
+  Wr32(front+0x3A8,0);
+  Wr32(behind+0x264,0x80000);
+  Wr32(front+0x1830,0);
+  CHECK(nearest()==front);
+  GtaivTouchAcquire(c,player,true);
+  CHECK(Rd32(player+0x3A8)==behind);
+  Wr32(front+0x1830,bits(3.2f));
+  Wr32(behind+0x264,0);
   blocked=behind;
   CHECK(nearest()==front);
   denied=front;
@@ -98,8 +118,12 @@ int main() {
   };
   CHECK(!tap(.1f) && !tap(.5f)); // cannot tap through the camera
   blocked=front;
-  CHECK(!tap(.7f));
+  const auto before=queries;
+  CHECK(tap(.7f) && queries==before); // no combat calls in a render callback
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==behind);
   blocked=0;
+  Wr32(behind+0x264,0x80000);
   CHECK(tap(.7f));
   world.nearest(); // rising LT must not replace an explicit tap
   GtaivTouchAcquire(c,player,false);
@@ -109,6 +133,16 @@ int main() {
   Wr8(tags+2,1); // same slot, different person
   GtaivTouchAcquire(c,player,false);
   CHECK(Rd32(player+0x3A8)==behind);
+  CHECK(tap(.7f));
+  invalidate=front;
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==behind);
+  invalidate=0;
+  CHECK(tap(.7f));
+  Wr32(player+0xE7C,0);
+  GtaivTouchAcquire(c,player,false);
+  CHECK(Rd32(player+0x3A8)==behind);
+  Wr32(player+0xE7C,player);
   // Switch directly between two on-screen characters under an existing lock.
   Wr32(behind+0x1830,bits(-1.2f));
   Wr32(behind+0x1834,bits(3));

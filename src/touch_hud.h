@@ -1,4 +1,7 @@
 #pragma once
+#include <sstream>
+#include <locale>
+#include <iomanip>
 #include <string>
 #include <string_view>
 
@@ -39,5 +42,42 @@ inline bool PlaceHud(std::string& data) {
     pos = next+1;
   }
   return radar;
+}
+
+// Keep the existing hit rectangles, row pitch and translated tab widths.
+// Taller letters help on a small screen. Limit horizontal growth for long
+// labels and leave icons, slider sizes and language multipliers alone.
+inline bool LargerMenu(std::string& data) {
+  constexpr std::string_view labels[] = {
+    "MID_middle_text_size","MID_2nd_menu_middle_text_size","HLP_help_text_size",
+    "BRI_brief_text_size","BRI_brief_title_size","STA_stats_menu_lb_text_size",
+    "STA_stats_warning_text_size","STA_stats_text_size","CNT_controller_text_size",
+    "MAP_legend_text_size","SAV_TEXT_SIZE","WARNING_TEXT_SIZE","PLSET_TEXT_SIZE"
+  };
+  bool changed = false;
+  for (size_t pos=0;pos<data.size();) {
+    const auto line = data.substr(pos,data.find('\n',pos)-pos);
+    std::istringstream in(line);
+    in.imbue(std::locale::classic());
+    std::string key;
+    in >> key;
+    for (const auto name : labels) {
+      if (key!=name) continue;
+      double x,y;
+      if (!(in>>x>>y) || !(x>0 && x<=2 && y>0 && y<=2)) break;
+      const size_t end = in.eof() ? line.size() : size_t(in.tellg());
+      const size_t begin = line.find_first_not_of(" \t",line.find(key)+key.size());
+      std::ostringstream value;
+      value.imbue(std::locale::classic());
+      value<<std::fixed<<std::setprecision(5)<<x*1.08<<" "<<y*1.16;
+      data.replace(pos+begin,end-begin,value.str());
+      changed=true;
+      break;
+    }
+    const auto next=data.find('\n',pos);
+    if (next==data.npos) break;
+    pos=next+1;
+  }
+  return changed;
 }
 } // namespace touch

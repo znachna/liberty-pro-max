@@ -29,7 +29,9 @@ void Walk(uint32_t address, Visitor visit) {
   const auto pool = Rd32(address);
   if (!pool) return;
   const uint32_t base = Rd32(pool), flags = Rd32(pool+4), n = Rd32(pool+8), stride = Rd32(pool+12);
-  if (!base || !flags || !stride || n > 8192 || uint64_t(n)*stride + base > UINT32_MAX) return;
+  const uint32_t minimum = address==pedPool ? 0xBB8 : 0x1358;
+  if (!base || !flags || stride<minimum || n>8192 ||
+      uint64_t(n)*stride+base>UINT32_MAX || uint64_t(flags)+n>UINT32_MAX) return;
   for (uint32_t i=0; i<n; ++i) {
     const uint8_t tag = Rd8(flags+i);
     if (tag & 0x80) continue;
@@ -125,29 +127,50 @@ bool LiveOther(uint32_t player, uint32_t p) {
   return state!=1 && state!=2 && !(Rd32(p+0x260)&0x100);
 }
 
-struct Candidate { Entity entity; float distance, score; };
+// A lock can span more than one input poll. Check the pool generation
+// before dereferencing an entity again, including after guest callbacks.
+bool Current(uint32_t player, const Entity& e) {
+  const auto pool=Rd32(pedPool), i=e.handle>>8;
+  if (!pool || i>=Rd32(pool+8)) return false;
+  const auto flags=Rd32(pool+4), base=Rd32(pool), stride=Rd32(pool+12);
+  return flags && base && Rd8(flags+i)==uint8_t(e.handle) &&
+         uint64_t(base)+uint64_t(i)*stride==e.addr && Rd32(e.addr) &&
+         Rd32(e.addr+0x20) && Rd32(e.addr+0x224) && LiveOther(player,e.addr);
+}
+
+// SET_CHAR_AS_ENEMY (00B458D0 -> 00B40290) and the same weapon
+// target slot used by the player. Fighting someone else isn't enough.
+bool Threat(uint32_t player,uint32_t ped) {
+  return (Rd32(ped+0x264)&0x80000)!=0 || Rd32(ped+0x3A8)==player;
+}
+
+struct Candidate { Entity entity; float distance, score; int priority; };
 
 // 00999DB6 checks eligibility and range before scoring by angle. Reuse
 // that check and 0099A126's obstruction test, with our own ranking.
-uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint32_t* handle) {
+uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint32_t* handle, bool retry=false) {
   const auto slot = Rd32(player+0x2C8);
   if (Classify(slot)!=Weapon::Gun || !Rd32(player+0x20) || Rd8(0x018CB4D5)) return 0;
   const auto type = Rd32(player+0x2B0+12*(slot+5));
   if (type>=0x3C) return 0;
-  const uint32_t info = uint32_t(CallGuest(c,0x008DDEB0,{type}));
-  if (!info) return 0;
+  // Same bounded weapon table lookup as 008DDEB0. A screen tap only
+  // does read-only work here, never invokes combat/physics during render.
+  const uint32_t info = 0x0124A600+type*0x110;
   const float range = hook::RdF32(info+0x14);
   if (!(range>0 && range<=1000)) return 0;
   const WorldPoint origin = Position(player);
-  const std::optional<Camera> camera = tap ? std::make_optional<Camera>() : std::nullopt;
+  const bool center = !retry && !tap && wanted==noHandle;
+  const Camera camera;
   std::vector<Candidate> list;
   Walk(pedPool,[&](const Entity& ped) {
     if (wanted!=noHandle && ped.handle!=wanted) return;
-    if (!LiveOther(player,ped.addr)) return;
+    if (!LiveOther(player,ped.addr) || !Rd32(ped.addr+0x224)) return;
     const float d = Distance2(origin,ped.pos);
     if (!(d<=range*range)) return;
     float score = d;
-    if (tap) {
+    int priority=0;
+    if (!tap && wanted==noHandle) priority=Threat(player,ped.addr) ? 1 : 2;
+    if (tap || center) {
       // Use a capsule spanning the visible torso and legs, including
       // partial views at the top/bottom of the display.
       ScreenPoint top{}, bottom{};
@@ -156,27 +179,45 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
         auto pos = ped.pos;
         pos.z += offset;
         ScreenPoint point;
-        if (!camera->project(pos,point)) continue;
+        if (!camera.project(pos,point)) continue;
         if (!found) top = point;
         bottom = point;
         found = true;
       }
-      if (!found) return;
-      score = BodyHit(tap->point,bottom,top,tap->aspect);
-      if (!(score>=0)) return;
+      if (tap) {
+        if (!found) return;
+        score = BodyHit(tap->point,bottom,top,tap->aspect);
+        if (!(score>=0)) return;
+      } else if (found) {
+        // A deliberate crosshair hit is tighter than a finger tap.
+        const float hit = BodyHit({.5f,.5f},bottom,top,1.5f);
+        if (hit>=0 && hit<=.014f*.014f) priority=0;
+      }
     }
-    list.push_back({ped,d,score});
+    list.push_back({ped,d,score,priority});
   });
   std::sort(list.begin(),list.end(),[](const auto& a,const auto& b) {
+    if (a.priority!=b.priority) return a.priority<b.priority;
     return a.score==b.score ? a.distance<b.distance : a.score<b.score;
   });
   for (const auto& candidate : list) {
+    if (!Current(player,candidate.entity)) continue;
     const auto p = candidate.entity.addr;
+    if (tap) {
+      *handle=candidate.entity.handle;
+      return p;
+    }
+    // Only the game's own weapon update may perform live combat calls.
+    // 00998D90 dereferences the owning ped through this subobject.
+    if (Rd32(player+0xE7C)!=player || !Rd32(player+0x20)) return 0;
+    const uint32_t scratch=uint32_t(c.esp);
+    Wr8(scratch,0);
     c.ecx = player+0xE7C;
-    if (!uint8_t(CallGuest(c,0x00998D90,{0x26E3,p,Bits(range),0,1}))) continue;
+    if (!uint8_t(CallGuest(c,0x00998D90,{0x26E3,p,Bits(range),scratch,1})) ||
+        !Current(player,candidate.entity)) continue;
     c.ecx = player+0xE7C;
-    if (uint8_t(CallGuest(c,0x00999010,{p,0,0}))) continue;
-    if (handle) *handle = candidate.entity.handle;
+    if (uint8_t(CallGuest(c,0x00999010,{p,0,0})) ||
+        !Current(player,candidate.entity)) continue;
     return p;
   }
   return 0;
@@ -195,6 +236,7 @@ void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {
   CheckCamera(origin);
   touch::world.nearby(FindCar(c,origin));
   if (pick && canAim) {
+    std::fprintf(stderr,"touch: screen pick started\n");
     uint32_t handle = touch::noHandle;
     Choose(c,player,touch::noHandle,&*pick,&handle);
     touch::world.resolve(*pick,handle);
@@ -207,7 +249,9 @@ void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry) {
   if (!touch::world.takeTarget(handle) && !retry) return;
   Ctx c = live;
   c.esp = (uint32_t(c.esp)-32u)&~15u;
-  const uint32_t target = Choose(c,player,handle,nullptr,nullptr);
+  if (!player || !touch::overlayActive.load() || touch::loading.load() ||
+      Rd8(0x018CB06C) || Rd8(0x010FC63F) || Rd8(player+0x26C)&4) return;
+  const uint32_t target = Choose(c,player,handle,nullptr,nullptr,retry);
   if (handle!=touch::noHandle && !target)
     std::fprintf(stderr,"touch: tapped target no longer eligible\n");
   if (!target || target==Rd32(player+0x3A8)) return;

@@ -21,6 +21,12 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS && !TARGET_OS_TV
+#include "touch_controls.h"
+#endif
+#endif
 #include "option.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
@@ -110,6 +116,10 @@ void DrawPillars(Ctx& c) {
 // DrawLoadingScreen): on a screen wider than 3:2 a full-height picture is
 // narrowed to 16:9 and centred, then pillars cover the sides.
 void LoadingScreenSprite(Ctx& c) {
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  // This draw can run while the game loop is blocked waiting on streaming.
+  touch::loading = true;
+#endif
   uint32_t a[11];
   for (int i = 0; i < 11; i++) a[i] = Rd32(c.esp + 4 * uint32_t(i));
   float r[4];

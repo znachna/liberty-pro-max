@@ -9,7 +9,7 @@ enum Layout { Foot, Vehicle, Menu, Phone };
 enum Action {
   Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
   Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
-  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, Count
+  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, VehicleWeapon, Count
 };
 
 // Use the old overlay's diameter scale. Coordinates are in the usable
@@ -55,7 +55,7 @@ constexpr Button vehicle[] = {
     {DriveByRight, 412, 577, 120, "arrow.up.right", "Fire right", "Огонь вправо", "LB"},
     {SteerLeft, 161, 250, 144, "chevron.left", "Left", "Влево", ""},
     {SteerRight, 426, 250, 144, "chevron.right", "Right", "Вправо", ""},
-    {Jump, 668, 577, 79, "lightbulb.fill", "Lights", "Фары", "X"},
+    {VehicleWeapon, 2390, 1450, 98, "arrow.left.arrow.right", "Weapon", "Оружие", "X"},
     toolsPause, toolsCall, toolsMore, fallback};
 constexpr Button menu[] = {
     {Up, 430, 755, 92, "chevron.up", "Up", "Вверх", ""},

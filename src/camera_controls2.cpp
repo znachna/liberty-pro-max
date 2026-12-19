@@ -323,6 +323,7 @@ constexpr uint32_t kKeyboardAim = 0x2C08;
 constexpr uint32_t kTarget = 0x3A8;
 struct AimDecision {
   bool melee=false;
+  bool precise=false;
   bool touchscreen = false;
   bool active = false;
   bool automatic = false;
@@ -360,7 +361,11 @@ bool AssistedAimHeld(const Ctx& c) {
   if (touch::Classify(Rd32(ped + 0x2C8)) != touch::Weapon::Gun) return false;
   if (touch::aiming.load() && (Rd8(pad + kTrigger + 6) ^ Rd8(pad + kTrigger + 4)) > 0x7F) {
     aimDecision.touchscreen = true;
-    return enabled && !touch::softCover.load();
+    // Full LT re-centres on the ped. Keep regular aim, but let the
+    // player and the reticle controller share the free-aim camera.
+    aimDecision.precise=enabled && touch::touchAssist.load() &&
+        (touch::softCover.load() || touch::precisionTarget.load()!=UINT32_MAX);
+    return enabled && !aimDecision.precise;
   }
   const uint32_t aim = pad + kKeyboardAim;
   return enabled && !Rd8(pad + 0x328C) && (Rd8(aim + 6) ^ Rd8(aim + 4)) > 0x7F;
@@ -429,7 +434,8 @@ void f_00A60260(Ctx& c) {
 // trigger and the fallback to melee lock-on unchanged for other inputs.
 void f_00A5B190(Ctx& c) {
   f_00A5B190_lifted(c);
-  if (aimDecision.active) c.eax = 1;
+  if (aimDecision.precise) c.eax=0;
+  else if (aimDecision.active) c.eax = 1;
 }
 
 // LEA ECX,[EBP+26F8]. Let the game's existing threshold / button history
@@ -442,12 +448,13 @@ void hook_00A5B2F9(Ctx& c) {
 // target reference correctly. Keep the caller's registers intact.
 void hook_00A604E1(Ctx& c) {
   const uint32_t slot = c.esi + kTarget;
-  if (aimDecision.automatic && DeadPed(Rd32(slot))) {
+  if ((aimDecision.precise && Rd32(slot)) ||
+      (aimDecision.automatic && DeadPed(Rd32(slot)))) {
     Ctx release = c;
     release.ecx = c.esi;
     Push(release, kReturnToHost);
     f_00997820(release);
-    aimDecision.reacquire = !Rd32(slot);
+    aimDecision.reacquire = !aimDecision.precise && !Rd32(slot);
   }
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   if (aimDecision.active && aimDecision.touchscreen && !aimDecision.arrow)

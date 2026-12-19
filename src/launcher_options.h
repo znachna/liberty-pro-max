@@ -371,7 +371,7 @@ inline NSArray<NSArray<NSString*>*>* TouchExtras() {
 }
 inline void RegisterTouchDefaults(NSUserDefaults* d) {
   for (NSArray* row in TouchExtras()) {
-    const bool on=![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchSecondFire"] && ![row[1] isEqual:@"TouchInk"];
+    const bool on=![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchInk"];
     [d registerDefaults:@{row[1] : @(on)}];
   }
 }

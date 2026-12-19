@@ -21,7 +21,7 @@ void hook_00A60570(Ctx&);
 void hook_00A60589(Ctx&);
 
 constexpr uint32_t ped = 0x40000, target = 0x50000;
-static bool expected, failed, automatic, manual;
+static bool precise, expected, failed, automatic, manual;
 static unsigned calls, releases;
 static int wheel, direction;
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "case %u failed %s\n", calls, #expr); failed = true; } } while (0)
@@ -57,7 +57,7 @@ void f_00A60260_lifted(Ctx& c) {
   CHECK(nonzero(local) == bool(Rd32(ped + 0x3A8)));
   local.eax = 0;
   hook_00A604EF(local);
-  CHECK(nonzero(local) == (previous != releases));
+  CHECK(nonzero(local) == (!precise && previous != releases));
   hook_00A604EF(local);
   CHECK(!nonzero(local));
   local.eax = 1;
@@ -70,7 +70,7 @@ void f_00A60260_lifted(Ctx& c) {
   hook_00998E54(local);
   const bool dead = Rd32(target + 0x28) == 0xC0 && (Rd32(target + 0xA84) == 1 || Rd32(target + 0xA84) == 2);
   CHECK(nonzero(local) == (expected && (automatic || manual) && dead));
-  CHECK((previous != releases) == (expected && automatic && dead && locked));
+  CHECK((previous != releases) == (locked && (precise || (expected && automatic && dead))));
   local.esi = ped;
   local.eax = wheel == -1;
   hook_00A60570(local);
@@ -199,6 +199,22 @@ int main(int argc, char** argv) {
     check(true);
     CHECK(!direction);
   }
+  precise=enabled;
+  touch::touchAssist=true;
+  for (bool cover : {false,true}) {
+    touch::softCover=cover;
+    touch::precisionTarget=cover ? UINT32_MAX : 512;
+    Wr32(ped+0x3A8,target);
+    const auto before=releases;
+    check(false);
+    check(false);
+    CHECK(releases==before+unsigned(enabled));
+  }
+  touch::softCover=false;
+  touch::precisionTarget=UINT32_MAX;
+  precise=false;
+  touch::touchAssist=false;
+  Wr32(ped+0x3A8,target);
   Wr32(target + 0xA84, 2);
   const unsigned old = releases;
   check(true);

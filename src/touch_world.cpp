@@ -382,13 +382,14 @@ uint32_t TouchHudItem(uint32_t id) {
 }
 
 // 004AB10A can override the area Y on narrow screens after hud.dat is
-// loaded. Reuse the street baseline. Only touch our own two anchors.
-void TouchPlaceNames() {
+// loaded. Restore the district baseline only for our own layout.
+bool TouchPlaceNames() {
   constexpr uint32_t area=0x011F8C60, street=0x011F8C7C;
   const auto a=TouchHudItem(area), b=TouchHudItem(street);
-  if (!a || !b || a==b || hook::RdF32(a+0x18)!=.468f ||
-      hook::RdF32(b+0x18)!=.738f || hook::RdF32(b+0x1C)!=.804f) return;
-  if (Rd32(a+0x1C)!=Rd32(b+0x1C)) Wr32(a+0x1C,Rd32(b+0x1C));
+  if (!a || !b || a==b || hook::RdF32(a+0x18)!=.166f ||
+      hook::RdF32(b+0x18)!=.166f || hook::RdF32(b+0x1C)!=.315f) return false;
+  if (hook::RdF32(a+0x1C)!=.274f) Wr32(a+0x1C,Bits(.274f));
+  bool visible=false;
   // 0089C1C0 copies the UTF-16 label to +6C. Estimate advance for long
   // localizations and always scale from the original HUD width, never
   // the previously fitted value. Keep the game font, height and fade.
@@ -396,6 +397,7 @@ void TouchPlaceNames() {
     const auto item=id==area ? a : b;
     const float original=hook::RdF32(id+0xC);
     if (!(original>0 && original<=2.f) || !Rd8(item+0x11)) continue;
+    visible|=Rd8(item+0x58)!=0 && Rd16(item+0x6C)!=0;
     float units=0;
     for (unsigned i=0;i<64;++i) {
       const auto ch=Rd16(item+0x6C+i*2);
@@ -403,9 +405,10 @@ void TouchPlaceNames() {
       units+=ch==' ' ? .48f : ch>=0x2E80 ? 1.7f :
              (ch=='I' || ch=='i' || ch=='l') ? .55f : 1.f;
     }
-    const float width=std::min(original,6.2f/std::max(1.f,units));
+    const float width=std::min(original,4.4f/std::max(1.f,units));
     if (hook::RdF32(item+0x20)!=width) Wr32(item+0x20,Bits(width));
   }
+  return visible;
 }
 
 // 004A9A31..98 and 004AA2D4..325 publish the drive-by reticle.
@@ -617,14 +620,29 @@ FootFocus TouchFootFocus(const Ctx& c,uint32_t player,bool gun) {
   if (!player || !overlayActive.load() || loading.load() || Rd8(0x018CB4D5)) return out;
   const auto native=PoolHandle(pedPool,Rd32(player+0x3A8));
   const auto last=gun ? world.remember(native) : native;
-  const auto target=native==noHandle && protectedBurst.load() ? last : native;
+  const auto fine=gun ? precisionTarget.load() : noHandle;
+  const auto target=fine!=noHandle ? fine :
+      native==noHandle && protectedBurst.load() ? last : native;
+  if (fine!=noHandle) {
+    const auto slot=Rd32(player+0x2C8);
+    if (Classify(slot)!=Weapon::Gun) return {};
+    const auto type=Rd32(player+0x2B0+12*(slot+5));
+    if (type>=0x3c) return {};
+    const float reach=hook::RdF32(0x0124A600+type*0x110+0x14);
+    bool valid=false;
+    Walk(pedPool,[&](const Entity& e) {
+      valid=Current(player,e) && reach>0 && reach<=1000 &&
+            Distance2(EntityPosition(player),e.pos)<=reach*reach;
+    },fine);
+    if (!valid) return {};
+  }
   if (target==noHandle) return out;
   out.part=gun ? world.zoneFor(target) : Zone::Torso;
   out.state.manual=world.deliberate()==target;
   if (!AimPoint(c,player,target,out.part,out.point,out.state)) return {};
   // Losing the native lock during occlusion is not a kill. Keep the trigger
   // up until the weapon callback can safely reacquire a living target.
-  if (native==noHandle) out.state.blocked=true;
+  if (native==noHandle && fine==noHandle) out.state.blocked=true;
   out.visible=out.point.x>=0;
   if (out.visible) {
     const auto sight=TouchDriveSight().value_or(ScreenPoint{.5f,.5f});
@@ -664,8 +682,9 @@ FootFocus TouchSoftFocus(const Ctx& c,uint32_t player,bool scope) {
     const float dy=std::max(0.f,std::abs(s.y-sight.y)-.3f/std::sqrt(std::max(1.f,Distance2(origin,p))));
     const float r=std::hypot(dx,dy);
     const bool picked=manual==e.handle;
-    if (r>.07f && !picked && e.handle!=held) return;
-    if (r>.11f && !picked) return;
+    // Compare the sight with the visible silhouette, not just its root.
+    // Give the current subject some extra room while peeking or adjusting.
+    if (r>(e.handle==held ? .135f : .085f) && !picked) return;
     if (!picked && protectedBurst.load() && !Threat(player,e.addr)) return;
     list.push_back({e,0,r,picked ? -2 : e.handle==held && Threat(player,e.addr) ? -1 :
                          2-Danger(player,e.addr),Zone::Torso});

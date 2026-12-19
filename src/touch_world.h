@@ -157,6 +157,14 @@ class WorldInput {
     std::lock_guard lock(mutex);
     fresh = true;
   }
+  void resumeTarget(uint32_t h) {
+    std::lock_guard lock(mutex);
+    // Do not supersede a newer tap. A confirmed handle still has to pass
+    // normal weapon eligibility and pool-generation checks before use.
+    if (selecting || fresh || ready!=noHandle || missed) return;
+    requested=h;
+    fresh=true;
+  }
   bool takeTarget(uint32_t& handle) {
     std::lock_guard lock(mutex);
     handle = requested;

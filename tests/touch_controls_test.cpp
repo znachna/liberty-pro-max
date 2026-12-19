@@ -22,9 +22,9 @@ int main() {
                     "[CRT]\nHUD_AREA_NAME 0.9,0.8 keep\nHUD_STREET_NAME 0.9,0.84 keep\n"
                     "HUD_AREA_NAME_OTHER 0.2,0.3 keep\n";
   CHECK(PlaceHud(names));
-  CHECK(names.find("HUD_AREA_NAME 0.468,0.804 0.418,0.595 WHITE 255\r\n")!=names.npos);
-  CHECK(names.find("HUD_STREET_NAME 0.738,0.804 0.418,0.595 GREEN 255\r\n")!=names.npos);
-  CHECK(names.find("[CRT]\nHUD_AREA_NAME 0.468,0.804 keep\nHUD_STREET_NAME 0.738,0.804 keep")!=names.npos);
+  CHECK(names.find("HUD_AREA_NAME 0.166,0.274 0.418,0.595 WHITE 255\r\n")!=names.npos);
+  CHECK(names.find("HUD_STREET_NAME 0.166,0.315 0.418,0.595 GREEN 255\r\n")!=names.npos);
+  CHECK(names.find("[CRT]\nHUD_AREA_NAME 0.166,0.274 keep\nHUD_STREET_NAME 0.166,0.315 keep")!=names.npos);
   CHECK(names.find("HUD_AREA_NAME_OTHER 0.2,0.3 keep")!=names.npos);
   std::string menu="MID_middle_text_size 0.25 0.50\r\nMID_slider_bar_size 0.5 0.2\n"
                    "SAV_TEXT_SIZE 0.25 0.50 # keep\nHLP_help_text_size invalid";
@@ -32,6 +32,8 @@ int main() {
   CHECK(menu=="MID_middle_text_size 0.27000 0.58000\r\nMID_slider_bar_size 0.5 0.2\n"
               "SAV_TEXT_SIZE 0.27000 0.58000 # keep\nHLP_help_text_size invalid");
   CHECK(HelpY(false)==.135f && HelpY(true)==.300f);
+  CHECK(HelpY(true,true)>.35f && OwnHelpY(HelpY(true,true)));
+  CHECK(HelpY(true,false,true)<0 && OwnHelpY(HelpY(false,false,true)));
   CHECK(OwnHelpY(.13500002f) && OwnHelpY(.3f) && !OwnHelpY(.45f));
   CHECK(Busted(2) && !Busted(0) && !Busted(1));
   CHECK(loading.load() && HideControls(true,false,true) && HideControls(false,false,false));
@@ -206,6 +208,71 @@ int main() {
       CHECK(!RadioStrip(mode,Disabled|CanAct,.6,.09) && !RadioStrip(mode,CanAct,.6,.4));
       CHECK(std::any_of(Buttons(mode).begin(),Buttons(mode).end(),[](Button b){ return b.action==Radio; }));
     }
+  }
+  CHECK(CanSpread(Foot,CanAct,Weapon::Gun));
+  CHECK(CanSpread(Foot,CanAct|Scope,Weapon::Other));
+  CHECK(!CanSpread(Foot,CanAct|Disabled,Weapon::Gun));
+  CHECK(!CanSpread(Foot,CanAct,Weapon::Melee));
+  for (auto l : {Menu,Phone,Road,Activity,Scene,DrivingPhone})
+    CHECK(!CanSpread(l,CanAct,Weapon::Gun));
+  AimPinch pinch{120};
+  CHECK(!pinch.update(128) && pinch.update(146)==1 && !pinch.update(60));
+  pinch={120};
+  CHECK(pinch.update(95)==-1 && !pinch.update(190));
+  pinch={20};
+  CHECK(!pinch.update(90));
+  CHECK(ReloadSwipe(4,36) && !ReloadSwipe(26,32));
+  CHECK(!ReloadSwipe(0,-45) && !ReloadSwipe(0,25));
+  CHECK(Pan(2,0,.016,756,false,false,200).x>Pan(2,0,.016,756,false,false).x);
+  CHECK(Pan(.3,0,.016,756,false,false,200).x==Pan(.3,0,.016,756,false,false).x);
+  CHECK(Pan(2,0,.016,756,true,true,200).x==Pan(2,0,.016,756,true,true).x);
+  CHECK(Pan(200,0,.016,756,false,false,200).x<=1.);
+  AimTrim trim;
+  trim.select(512,Zone::Torso);
+  CHECK(!trim.precision());
+  trim.move(10,-5,756,1.5);
+  CHECK(trim.precision() && trim.apply({}).x>0 && trim.apply({}).y<0);
+  trim.select(512,Zone::Torso);
+  CHECK(trim.moved);
+  trim.move(9000,-9000,756,1.5);
+  CHECK(trim.offset.x<.044 && trim.offset.y>-.086);
+  trim.select(512,Zone::Head);
+  CHECK(trim.precision() && !trim.moved && trim.offset.x==0 && trim.offset.y==0);
+  trim.move(10,5,756,1.5);
+  trim.select(768,Zone::Torso);
+  CHECK(!trim.precision() && trim.offset.x==0 && trim.offset.y==0);
+  trim.select(noHandle,Zone::Head);
+  CHECK(!trim.precision());
+  CHECK(!PrecisionAxis(.001) && PrecisionAxis(-.02)<-.27 && PrecisionAxis(.2)<.7);
+  {
+    WorldInput selection;
+    uint32_t picked=noHandle;
+    selection.resumeTarget(512);
+    CHECK(selection.takeTarget(picked) && picked==512);
+    selection.tap({.5,.5},1.5);
+    selection.resumeTarget(512);
+    CHECK(!selection.takeTarget(picked));
+    selection.resolve(*selection.takeTap(),768);
+    CHECK(selection.latch() && selection.takeTarget(picked) && picked==768);
+    AimTrim driving;
+    driving.select(512,Zone::Head);
+    driving.move(80,-30,756,1.5);
+    Guide g{true,true,true};
+    g.target=512;
+    g.part=Zone::Head;
+    g.point={.5,.5};
+    const auto original=g;
+    AdjustGuide(g,driving,1.5);
+    CHECK(!g.aligned && g.point.y<.5 && g.yaw>0 && g.pitch<0);
+    CHECK(std::abs(g.yaw-(g.point.x-.5)*1.5)<.00001);
+    g=original;
+    g.target=768;
+    AdjustGuide(g,driving,1.5);
+    CHECK(g.aligned && g.yaw==0 && g.pitch==0);
+    g=original;
+    g.state.blocked=true;
+    AdjustGuide(g,driving,1.5);
+    CHECK(g.point.y==.5);
   }
   CHECK(Pan(0,0,.016,756,false,false).x==0);
   CHECK(Pan(-2,0,.016,756,false,false).x<-.27);

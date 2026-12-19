@@ -7,9 +7,15 @@
 #include <string_view>
 
 namespace touch {
-constexpr float HelpY(bool radar) { return radar ? .300f : .135f; }
+// Leave the map's message icon and both name rows unobstructed. Moving
+// duplicate help offscreen keeps its original string available to scripts.
+constexpr float HelpY(bool radar,bool names=false,bool duplicate=false) {
+  return duplicate ? -2.f : names ? .368f : radar ? .300f : .135f;
+}
 inline bool OwnHelpY(float y) {
-  return std::abs(y-HelpY(false))<.0001f || std::abs(y-HelpY(true))<.0001f;
+  for (auto value : {.135f,.300f,.368f,-2.f})
+    if (std::abs(y-value)<.0001f) return true;
+  return false;
 }
 
 // Move the game's own radar, including its health and armour rings. Edit
@@ -18,10 +24,9 @@ inline bool PlaceHud(std::string& data) {
   struct Entry { std::string_view name, xy; };
   constexpr Entry positions[] = {
     {"HUD_RADAR","0.022,0.059"},
-    // Two independent, right-aligned text entries. Put them in the
-    // gap between the left stick/steering and the right pedals.
-    {"HUD_AREA_NAME","0.468,0.804"},
-    {"HUD_STREET_NAME","0.738,0.804"},
+    // Separate baselines below the mini-map. Keep the game font and fades.
+    {"HUD_AREA_NAME","0.166,0.274"},
+    {"HUD_STREET_NAME","0.166,0.315"},
     {"HUD_HELP_MESSAGE","0.045,0.300"},
     {"HUD_PHONE_MESSAGE_ICON","0.064,0.030"},
     {"HUD_PHONE_MESSAGE_NUMBER","0.059,0.035"},

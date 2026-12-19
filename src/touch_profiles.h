@@ -77,7 +77,7 @@ struct SoftPull {
     const double drag=std::hypot(pan.x,pan.y);
     if (drag>.82) detachedUntil=now+.24;
     if (t.id==noHandle || t.blocked || !std::isfinite(r) ||
-        (r>=.07 && !t.manual) || now<detachedUntil) {
+        (r>=(id==t.id ? .125 : .085) && !t.manual) || now<detachedUntil) {
       id=noHandle;
       return pan;
     }
@@ -92,12 +92,37 @@ struct SoftPull {
     }
     if (now<adjustedUntil) return pan;
     auto nudge=[&](double d) {
-      return std::abs(d)<.004 || ramp==0 ? 0. :
-          std::copysign(.27+.45*std::min(1.,std::abs(d)/.07)*ramp,d);
+      return std::abs(d)<.002 || ramp==0 ? 0. :
+          std::copysign(.28+.36*std::min(1.,std::abs(d)/.10)*ramp,d);
     };
     return {nudge(error.x*aspect),nudge(error.y)};
   }
 };
+// The same offset drives both the point drawn on screen and stick feedback.
+// Keep small manual changes relative to the moving subject until selection changes.
+struct AimTrim {
+  uint32_t id=noHandle;
+  Zone part=Zone::Torso;
+  ScreenPoint offset{};
+  bool moved=false;
+  void select(uint32_t h,Zone z) {
+    if (id!=h || part!=z) { *this={}; id=h; part=z; }
+  }
+  void move(double dx,double dy,double height,double aspect) {
+    if (id==noHandle || !(height>0 && aspect>0) || std::hypot(dx,dy)<.08) return;
+    moved=true;
+    offset.x=float(std::clamp(offset.x+dx*.36/(height*aspect),-.065/aspect,.065/aspect));
+    offset.y=float(std::clamp(offset.y+dy*.36/height,-.085,.085));
+  }
+  ScreenPoint apply(ScreenPoint p) const { return {p.x+offset.x,p.y+offset.y}; }
+  bool precision() const { return id!=noHandle && (moved || part!=Zone::Torso); }
+};
+inline double PrecisionAxis(double delta) {
+  const double magnitude=std::abs(delta);
+  if (!(magnitude>.0018) || !std::isfinite(magnitude)) return 0;
+  return std::copysign(.285+std::min(.39,3.25*(magnitude-.0018)),delta);
+}
+
 struct FootFocus {
   TargetState state{};
   bool visible=false;
@@ -197,6 +222,23 @@ struct FlightAxes {
 inline bool CombatRole(Layout mode,uint32_t hud) {
   return (Chasing(mode) && (hud&GunReady)) || (mode==Pilot && (hud&ArmedPilot));
 }
+inline bool ReloadSwipe(double dx,double dy) {
+  return dy>=30. && dy>1.35*std::abs(dx);
+}
+inline bool CanSpread(Layout mode,uint32_t hud,Weapon weapon) {
+  return mode==Foot && (hud&CanAct) && !(hud&Disabled) &&
+         (weapon==Weapon::Gun || (hud&Scope));
+}
+struct AimPinch {
+  double start=0;
+  bool used=false;
+  int update(double distance) {
+    if (used || start<24) return 0;
+    if (std::abs(distance-start)<std::clamp(start*.14,18.,38.)) return 0;
+    used=true;
+    return distance>start ? 1 : -1;
+  }
+};
 inline bool WeaponHit(double x,double y) {
   return x>=.85 && x<=.985 && y>=.045 && y<=.18;
 }
@@ -298,16 +340,31 @@ struct ChasePick {
 using Candidates=std::array<ChasePick,6>;
 // A touch drag already describes the requested camera speed. Map to
 // the usable stick range directly, with a neutral input on release.
-inline Stick Pan(double dx,double dy,double dt,double height,bool aiming,bool scope) {
+inline Stick Pan(double dx,double dy,double dt,double height,bool aiming,bool scope,double travel=0) {
   const double length=std::hypot(dx,dy);
   if (!(length>.08 && dt>0 && height>0)) return {};
   const double speed=scope ? 1080. : aiming ? 680. : 415.;
-  const double fraction=std::clamp(length*756./(height*dt*speed),0.,1.);
+  // A long sweep accelerates only while the finger is still moving
+  // quickly. Slow adjustments at the end of the same stroke stay precise.
+  const double velocity=length*756./(height*dt*speed);
+  const double sweep=std::clamp((travel/height-.025)/.20,0.,1.);
+  const double rate=std::clamp((velocity-.09)/.42,0.,1.);
+  const double boost=scope ? 0. : aiming ? .16+.38*sweep : .42+1.25*sweep;
+  const double fraction=std::clamp(velocity*(1.+boost*rate),0.,1.);
   const double gain=(.27+.73*std::sqrt(fraction))/length;
   return {dx*gain,dy*gain};
 }
 inline bool AimAligned(float yaw,float pitch,bool visible,bool seen) {
   return visible && seen && std::hypot(yaw,pitch)<.019f;
+}
+// Apply once to a fresh game snapshot, never to the previous adjusted copy.
+inline void AdjustGuide(Guide& g,const AimTrim& trim,float aspect) {
+  if (!trim.moved || !g.visible || !g.active || g.car || g.state.blocked ||
+      g.target!=trim.id || g.part!=trim.part) return;
+  g.point=trim.apply(g.point);
+  g.yaw+=trim.offset.x*aspect;
+  g.pitch+=trim.offset.y;
+  g.aligned=AimAligned(g.yaw,g.pitch,true,true);
 }
 inline double Correction(double error,double deadZone,double limit) {
   if (std::abs(error)<=deadZone) return 0;

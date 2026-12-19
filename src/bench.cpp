@@ -43,7 +43,7 @@ namespace recomp::gen {
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 bool TouchVehicleExists(uint32_t handle);
 uint32_t TouchHudItem(uint32_t id);
-void TouchPlaceNames();
+bool TouchPlaceNames();
 std::optional<touch::ScreenPoint> TouchDriveSight();
 touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
@@ -116,12 +116,12 @@ bool TouchRadar() {
          Rd32(0x00F30468)!=0x12 && !Rd8(0x0120BF79) && !Rd8(0x011F86D0);
 }
 
-void TouchHelp(bool radar) {
-  // Always left-aligned in hud.dat. Only change height to clear the radar.
+void TouchHelp(bool radar,bool names,bool duplicate) {
+  // Custom positions are left alone, including when a gamepad takes over.
   const auto item=TouchHudItem(0x011F896C);
   if (!item) return;
   const float y=Float(Rd32(item+0x1c));
-  const auto next=touch::HelpY(radar);
+  const auto next=touch::HelpY(radar,names,duplicate);
   if (touch::OwnHelpY(y) && y!=next) Wr32(item+0x1c,Bits(next));
   static const bool check=OptionOn("GTAIV_TOUCH_CHECK",false);
   static int previous=-1;
@@ -403,8 +403,7 @@ void f_008A1860(Ctx& c) {
       if (!menu && touch::overlayActive.load()) {
         const bool radar=TouchRadar();
         if (radar) flags|=touch::Radar;
-        TouchHelp(radar);
-        TouchPlaceNames();
+        TouchHelp(radar,TouchPlaceNames(),save && !in_vehicle && !phone);
         if (Rd32(0x011FD3F4) || Rd8(0x011FD40C)) flags|=touch::Messages;
         ctx.layout=in_vehicle ? touch::Vehicle : touch::Foot;
         const bool scene=uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
@@ -443,6 +442,11 @@ void f_008A1860(Ctx& c) {
           }
         }
       }
+    }
+    if (in_game && (menu || !touch::overlayActive.load())) {
+      const auto item=TouchHudItem(0x011F896C);
+      if (item && Float(Rd32(item+0x1c))==touch::HelpY(false,false,true))
+        TouchHelp(true,false,false);
     }
     ctx.phone=phone; ctx.call=call; ctx.save=save && ctx.layout==touch::Foot;
     if (menu || !in_game) ctx.layout=touch::Menu;

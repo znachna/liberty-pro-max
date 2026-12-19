@@ -74,8 +74,9 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   The game reads a separate HUD file generated from the current install
   or mod, leaving the source unchanged. The Pause button appears in play
   when the radar is hidden. Help stays left-aligned and moves up into
-  the vacated space. District and street share a row between the two
-  groups of controls. Long labels narrow to fit.
+  the vacated space. The district appears below the mini-map with the
+  street immediately underneath. Long labels narrow to fit. Help moves
+  below these rows while they are visible.
   On the city map, drag to pan. Pinch or swipe vertically with two
   fingers to zoom. Tap inside the map to toggle a waypoint.
 - Start the movement stick in the bottom left (first 33% of the width,
@@ -83,7 +84,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   can move your thumb outside this area. Activities retain split sticks. Hold
   **Run** to sprint. Double-tap **Run** to jump outside combat. The
   separate Jump button remains under **…**. Drag on the right or
-  drag Fire while shooting to turn the camera.
+  drag Fire while shooting to turn the camera. Long, quick sweeps turn
+  faster. Slow movements and scope sensitivity retain fine control.
 - In a vehicle, slide between the left and right arrows to steer or use
   the left stick for fine turns. Slide between gas and brake on the right.
   Hold brake to reverse after stopping. The handbrake sits above the pedals.
@@ -102,12 +104,14 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   When selecting an occupied car, a direct tap on a person comes first,
   followed by an attacker and then the driver. Your own car is excluded.
   Swipe up or down on Target with a person locked to shift the aim point.
+  With a person locked, drag either Fire button to fine-tune the point.
   Tap empty space or drag the camera to release. Selecting never fires.
   When the in-game dot or crosshair is visible, camera assistance uses its
   position. Before it appears the centre is an estimate. The fire button
   shoots immediately even while turning. The game determines firing arcs,
   so a marker cannot guarantee a clear shot.
-- Fire is on the left in vehicles and on the right on foot. With vehicle
+- Cars, bikes, boats and passenger seats offer Fire on both sides with an
+  eligible gun. Fire stays on the right on foot. With vehicle
   assistance, pressing Fire can pick up a visible threat or a person at
   the crosshair. A drag takes manual control. For combined fire, acquire a target,
   hold Gas and slide onto the temporary zone above it when the marker is centred. Move back to Gas
@@ -127,7 +131,9 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   events. Use the return arrow to leave it. During a road or bike call,
   steering and pedals remain available. Hold a phone arrow to repeat it.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
-  for scripted actions. A bed icon appears at a save prompt. A car button
+  for scripted actions. Compact controls show just the icon. A bed icon
+  replaces the recognized save prompt. Other scripted help stays visible.
+  A car button
   appears above Fire near a usable vehicle. Its white rim arrow points
   towards the vehicle relative to the camera, including behind you. The game
   handles entry and chooses the door. **Pick up (LB)** also appears for
@@ -158,11 +164,16 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   take over. Otherwise the controls leave the stance.
 - During the completed arrest screen the whole overlay releases input
   and disappears. A wanted level alone leaves the controls available.
-- With a gun, press **Aim** once to stay aimed and again to release.
+- With a gun on foot, spread two fingers in open space to stay aimed.
+  Pinch them together to release. Use separate gestures. The stick and
+  buttons do not participate. Tapping **Aim** still toggles aim.
   Swipe horizontally on Aim to cycle targets. Tap the head, torso or legs
   to pick a region, or swipe up or down on Aim to move one region at a
-  time. Automatic switches return to the torso. The marker shows the
-  requested point. Pose, cover, camera motion and weapon spread can affect
+  time. Drag Fire to adjust the point relative to a moving person. A change
+  of target or region resets the adjustment. For fine control the camera
+  follows the requested point using the HUD reticle when available. A
+  blocked region can fall back to another exposed part. Automatic switches
+  return to the torso. Pose, cover, camera motion and weapon spread can affect
   the actual shot. A direct tap overrides automatic selection. A bystander
   crossing the reticle does not override a threat. An attacker targeting
   you ranks first, then marked enemies and police during a wanted level.
@@ -184,15 +195,17 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.
   Use the top-right weapon area when the inventory has another weapon.
-  Tap to cycle forward or swipe left to cycle back. Hold the area for
-  0.38 seconds and release to reload a gun, or use Reload under **…**.
+  Tap to cycle forward or swipe left to cycle back. On foot, swipe down
+  on the weapon icon to reload. Holding it for 0.38 seconds and releasing
+  or choosing Reload under **…** also works.
 - In **Extras**, disable **Context controls and separate vehicle layouts**
   for the original vehicle profile with two directional fire buttons. Its
   saved positions remain under Vehicle (V1). Disable **Aim in vehicles**
   for manual fire, or enable **Vehicle target indicator only** to keep
   the marker without camera correction or combined fire. Sliding to fire
-  has a separate switch. The extra right fire button and high contrast
-  outlines default to off.
+  has a separate switch. **Extra fire button above gas** defaults to on.
+  An existing off preference takes precedence. High contrast outlines
+  default to off.
 - **Extras** also contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot
   in single player with ordinary firearms. The game chooses eligible

@@ -19,6 +19,8 @@ inline bool HideControls(bool screen, bool menu, bool inGame) {
 constexpr bool Busted(uint32_t result) { return result==2; }
 inline std::atomic<bool> softCover{false}, protectedBurst{false}, touchAssist{false};
 inline std::atomic<bool> openBurst{false}, switchAfterKill{true};
+// A generation-tagged ped, never a guest pointer. Only for touch gun aim.
+inline std::atomic<uint32_t> precisionTarget{UINT32_MAX};
 inline std::atomic<float> touchAspect{1.5f};
 inline std::atomic<bool> meleeHeld{false};
 inline std::atomic<bool> aiming{false};

@@ -105,12 +105,14 @@ int main() {
     NSUserDefaults* ipad = [[NSUserDefaults alloc] initWithSuiteName:[suite stringByAppendingString:@"-touch"]];
     RegisterMobileDefaults(ipad, false);
     for (NSArray* row in TouchExtras()) check([ipad boolForKey:row[1]] ==
-        (![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchSecondFire"] && ![row[1] isEqual:@"TouchInk"]), "iPad touch defaults");
+        (![row[1] isEqual:@"TouchPreview"] && ![row[1] isEqual:@"TouchInk"]), "iPad touch defaults");
     ApplyOptions(ipad);
     for (const char* key : {"GTAIV_AUTO_AIM","GTAIV_AUTO_SWITCH_ON_KILL","GTAIV_MANUAL_TARGET_SWITCH"})
       check(getenv(key) && std::strcmp(getenv(key),"1") == 0,key);
+    [ipad setBool:NO forKey:@"TouchSecondFire"];
     [ipad setBool:NO forKey:@"ManualTargetSwitch"];
     RegisterMobileDefaults(ipad, false);
+    check(![ipad boolForKey:@"TouchSecondFire"],"preserve explicit right-fire preference");
     check(![ipad boolForKey:@"ManualTargetSwitch"],"preserve explicit switch preference");
     [ipad removePersistentDomainForName:[suite stringByAppendingString:@"-touch"]];
     return failures ? 1 : 0;

@@ -298,20 +298,30 @@ void hook_004A8DCA(Ctx& c) { c.ecx = SniperFlags(Rd32(c.ebx + 0x20)); }
 void hook_00A60463(Ctx& c) { WantsToAim(c); }
 void hook_00A607AC(Ctx& c) { WantsToAim(c); }
 
-// ---- GTAIV_AUTO_AIM_X --------------------------------------------------
+// ---- Keyboard and mouse lock-on ----------------------------------------
 // Restrict the override to the player's own on-foot aim decision. No
 // changes to the pad, key bindings, fire button, or saved Auto Aiming flag.
 void f_00A60260_lifted(Ctx& c);
 void f_00A5B190_lifted(Ctx& c);
+void f_00997820(Ctx& c);
 namespace {
 constexpr uint32_t kTrigger = 0x26F8;
 constexpr uint32_t kKeyboardAim = 0x2C08;
-thread_local bool x_lock = false;
+constexpr uint32_t kTarget = 0x3A8;
+struct AimDecision {
+  bool active = false;
+  bool automatic = false;
+  bool manual = false;
+  bool reacquire = false;
+  int arrow = 0;
+  bool switched = false;
+};
+thread_local AimDecision aimDecision;
 
-bool AimWithX(const Ctx& c) {
-  static const bool enabled = OptionOn("GTAIV_AUTO_AIM_X", false);
+bool KeyboardAimHeld(const Ctx& c) {
+  static const bool enabled = OptionOn("GTAIV_AUTO_AIM", false);
   static const bool lan = OptionOn("GTAIV_NET_LAN", false);
-  if (!enabled || lan || !recomp::g_key_down['X'].load(std::memory_order_relaxed)) return false;
+  if (!enabled || lan) return false;
   // 00A624A9..BD puts the result of ped->GetPad in ESI, ped on the
   // stack. 0086A110 returns the dummy pad when controls are disabled.
   if (Rd32(c.esp) != 0x00A624C2 || c.esi != 0x011D8EA8) return false;
@@ -328,27 +338,101 @@ bool AimWithX(const Ctx& c) {
 }
 
 void AutoAimSetting(Ctx& c) {
-  CmpFlags<4>(c, x_lock ? 1u : Rd32(0x010FC0D8), 0);
+  CmpFlags<4>(c, aimDecision.active ? 1u : Rd32(0x010FC0D8), 0);
+}
+
+// Same entity type guard and dying/dead test as 00A5B618 and 004ACE70.
+// A fall, hit or low health alone does not count.
+bool DeadPed(uint32_t entity) {
+  if (!entity || (Rd32(entity + 0x28) & 0x3C0) != 0xC0) return false;
+  const uint32_t state = Rd32(entity + 0xA84);
+  return state == 1 || state == 2;
+}
+
+// The game's own next-target buttons are the two wheel directions.
+// Accept only a rising edge for each arrow and coalesce trackpad pulses.
+void SwitchDirection(Ctx& c, int direction) {
+  if (!aimDecision.active) return TestFlags8(c, uint8_t(c.eax));
+  static thread_local uint32_t lastScroll = 0;
+  static thread_local bool scrolled = false;
+  bool take = false;
+  if (aimDecision.manual && !aimDecision.switched) {
+    if (aimDecision.arrow) {
+      take = aimDecision.arrow == direction;
+    } else if (uint8_t(c.eax)) {
+      const uint32_t now = Rd32(kClockMs);
+      take = !scrolled || now - lastScroll >= 160;
+      lastScroll = now;
+      scrolled = true;
+    }
+  }
+  aimDecision.switched |= take;
+  TestFlags8(c, take);
 }
 }  // namespace
 
 void f_00A60260(Ctx& c) {
-  const bool outer = x_lock;
-  x_lock = AimWithX(c);
+  static const bool automatic = OptionOn("GTAIV_AUTO_SWITCH_ON_KILL", false);
+  static const bool manual = OptionOn("GTAIV_MANUAL_TARGET_SWITCH", false);
+  const AimDecision outer = aimDecision;
+  aimDecision = {};
+  if (KeyboardAimHeld(c)) {
+    aimDecision.active = true;
+    aimDecision.automatic = automatic;
+    aimDecision.manual = manual;
+  }
+  if (manual && Rd32(c.esp) == 0x00A624C2) {
+    static thread_local unsigned held = 0;
+    const unsigned keys = unsigned(g_key_down[0x25].load(std::memory_order_relaxed) != 0) |
+                          (unsigned(g_key_down[0x27].load(std::memory_order_relaxed) != 0) << 1);
+    const unsigned pressed = keys & ~held;
+    held = keys;
+    aimDecision.arrow = pressed == 1 ? -1 : pressed == 2 ? 1 : 0;
+  }
   f_00A60260_lifted(c);
-  x_lock = outer;
+  aimDecision = outer;
 }
 
 // The full-trigger test. Leave the game's own handling of a held
 // trigger and the fallback to melee lock-on unchanged for other inputs.
 void f_00A5B190(Ctx& c) {
   f_00A5B190_lifted(c);
-  if (x_lock) c.eax = 1;
+  if (aimDecision.active) c.eax = 1;
 }
 
 // LEA ECX,[EBP+26F8]. Let the game's existing threshold / button history
 // logic decide when this is a new press rather than repeating every frame.
-void hook_00A5B2F9(Ctx& c) { c.ecx = c.ebp + (x_lock ? kKeyboardAim : kTrigger); }
+void hook_00A5B2F9(Ctx& c) { c.ecx = c.ebp + (aimDecision.active ? kKeyboardAim : kTrigger); }
+
+// CMP [ESI+3A8],0. Use the game's own release path so it removes its
+// target reference correctly. Keep the caller's registers intact.
+void hook_00A604E1(Ctx& c) {
+  const uint32_t slot = c.esi + kTarget;
+  if (aimDecision.automatic && DeadPed(Rd32(slot))) {
+    Ctx release = c;
+    release.ecx = c.esi;
+    Push(release, kReturnToHost);
+    f_00997820(release);
+    aimDecision.reacquire = !Rd32(slot);
+  }
+  CmpFlags<4>(c, Rd32(slot), 0);
+}
+
+// TEST AL,AL after the game's press check. Only retry on the frame of
+// release. With nobody in range, the normal free-aim path stays available.
+void hook_00A604EF(Ctx& c) {
+  TestFlags8(c, aimDecision.reacquire ? 1 : uint8_t(c.eax));
+  aimDecision.reacquire = false;
+}
+
+// TEST AL,AL after 00996E00. Never overturn an existing rejection.
+void hook_00998E54(Ctx& c) {
+  const bool skip = (aimDecision.automatic || aimDecision.manual) && DeadPed(c.esi);
+  TestFlags8(c, skip ? 1 : uint8_t(c.eax));
+}
+
+void hook_00A60570(Ctx& c) { SwitchDirection(c, -1); }
+void hook_00A60589(Ctx& c) { SwitchDirection(c, 1); }
 
 // CMP dword ptr [010FC0D8],0. The mission restrictions, target selection,
 // range and visibility tests surrounding these instructions stay in place.

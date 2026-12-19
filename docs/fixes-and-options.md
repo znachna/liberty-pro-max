@@ -109,10 +109,19 @@ MetalFX the HUD is left at SDR white (the pixels it draws over the scene are
 not lifted), as are menus and loading screens; with SMAA or no anti-aliasing
 the whole picture is lifted.
 
-**Auto-aim on X** (Mac only) uses the game's lock-on while you hold X
-with a pistol, shotgun, SMG or assault rifle on foot. Bind X to Aim in
-the game's controls. Fire normally and release X to stop aiming. The
-option is off by default and inactive with LAN enabled.
+**Auto-aim** (Mac) uses the game's lock-on while you hold any keyboard
+or mouse binding for Aim on foot with a pistol, shotgun, SMG or assault
+rifle. Fire normally. Release Aim to stop aiming. All three options
+default to off and are inactive with LAN enabled. The two switches
+below require Auto-aim. Controllers keep the game's normal behaviour.
+
+**Auto-switch on kill** releases a dying or dead target and tries once
+to find a new one while you hold Aim. You can aim freely if none is
+available. A fall alone does not release the target.
+
+**Manual target switching** lets you tap the left or right arrow or
+scroll vertically while locked on. A held arrow acts once. Scroll
+events less than 160 ms apart count as one gesture.
 
 **Now playing**: in a vehicle, the song on the radio and its artist show at
 the top of the screen, under the station's name, for six seconds when you get
@@ -146,7 +155,7 @@ Audio in Control Center) and have no switch for it.
 <summary>All fixes and options</summary>
 
 <!-- fixes:begin -->
-115 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
+117 switches in the launcher (Advanced and Extras tabs; the iPad and iPhone have them on their settings screen, and Apple TV has Fixes and Extras tabs). Each one is also an environment variable, `GTAIV_` and the name in capitals in `src/launcher_options.h`. The shader choices there, motion blur among them, are not listed: no launcher shows them, as the extended shaders they belong to are not finished. The launcher sets them to their defaults too; another value takes effect only in a game started without it (see If something goes wrong).
 
 #### High frame rates
 
@@ -301,7 +310,9 @@ This port's own additions, on the launcher's Extras tab (a section of their own 
 |---|---|
 | The episodes, when their folders are in the game's | off |
 | Episodes' radio songs only in their own episode, not in IV | on |
-| Auto-aim on X (on foot, LAN off, requires X bound to Aim) | off |
+| Auto-aim (hold Aim on keyboard or mouse, on foot, LAN off) | off |
+| Auto-switch on kill (try another target while aiming, needs Auto-aim) | off |
+| Manual target switching (← / → or scroll while locked on, needs Auto-aim) | off |
 | Turn indicators when steering, hazard lights after a crash | off |
 | Turn indicators by hand: [ and ] or bumpers, both for hazards (needs Turn indicators) | off |
 | Route indicators: with a GPS route, the turn indicator comes on before the turn and towards the kerb on arriving (needs Turn indicators, not by hand) | off |

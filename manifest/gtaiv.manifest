@@ -820,7 +820,7 @@ hook 00A77286 00A77289   # aiming camera: the same, second read
 hook 004A8DCA 004A8DCD   # reticle: the same
 hook 00A60463 00A60468   # player wants to aim: Jump toggles the scope; no aiming while a dropped scope is still up
 hook 00A607AC 00A607B1   # the same, second call
-# X auto-aim. Only the local on-foot aiming decision sees the keyboard
+# Auto-aim. Only the local on-foot aiming decision sees the keyboard
 # equivalent of a full trigger. Keep the normal targeting rules and HUD.
 replace 00A60260 Player_OnFootAim
 replace 00A5B190 Player_LockHeld
@@ -828,6 +828,11 @@ hook 00A5B2F9 00A5B2FF   # lock press history: keyboard aim or LT
 hook 00996E15 00996E1C   # auto-aim option during candidate selection
 hook 0099A9A9 0099A9B0   # ... existing target
 hook 00A5B51C 00A5B523   # ... keeping a target
+hook 00A604E1 00A604E8   # release a dead target via the game's weapon code
+hook 00A604EF 00A604F1   # one fresh acquisition when the lock was released
+hook 00998E54 00998E56   # skip dead candidates in the game's target search
+hook 00A60570 00A60572   # switch left (wheel or left arrow)
+hook 00A60589 00A6058B   # switch right (wheel or right arrow)
 # Tree shadows (src/tree_shadows.cpp).
 hook 00AC68D2 00AC68D7   # tree shadows: IDE instance models (trees, bushes) made base models
 # The lights' shadow atlas not drawn while ray-traced shadows replace it (src/shadows_lights.cpp).

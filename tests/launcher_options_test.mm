@@ -43,9 +43,11 @@ void TestExtras() {
   const Fix* trainer = Find(@"Trainer");
   EXPECT(trainer && trainer->extra && !trainer->on && !trainer->hidden);
   EXPECT(trainer && !IpadExtraShown(*trainer) && !IpadFixShown(*trainer));
-  const Fix* aim = Find(@"AutoAimX");
-  EXPECT(aim && aim->extra && !aim->on && !aim->hidden);
-  EXPECT(aim && !IpadExtraShown(*aim) && !AdvancedFixShown(*aim));
+  for (NSString* key in @[@"AutoAim", @"AutoSwitchOnKill", @"ManualTargetSwitch"]) {
+    const Fix* aim = Find(key);
+    EXPECT(aim && aim->extra && !aim->on && !aim->hidden);
+    EXPECT(aim && !IpadExtraShown(*aim) && !AdvancedFixShown(*aim));
+  }
   // The higher TLAD bike camera changes the stock camera: off.
   const Fix* bike = Find(@"TladBikeCamera");
   EXPECT(bike && !bike->extra && !bike->on && !bike->hidden);
@@ -254,14 +256,23 @@ void TestNetwork() {
   [d setObject:@"100.101.102.103, host.example" forKey:kNetHostsKey];
   ApplyOptions(d);
   EXPECT(env("GTAIV_NET_LAN") == "0");
-  EXPECT(env("GTAIV_AUTO_AIM_X") == "0");
-  [d setBool:YES forKey:@"AutoAimX"];
+  EXPECT(env("GTAIV_AUTO_AIM") == "0");
+  [d setBool:YES forKey:@"AutoSwitchOnKill"];
   ApplyOptions(d);
-  EXPECT(env("GTAIV_AUTO_AIM_X") == "1");
+  EXPECT(env("GTAIV_AUTO_SWITCH_ON_KILL") == "0");
+  [d setBool:YES forKey:@"AutoAim"];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_AUTO_AIM") == "1" && env("GTAIV_AUTO_SWITCH_ON_KILL") == "1");
+  EXPECT(env("GTAIV_MANUAL_TARGET_SWITCH") == "0");
+  [d setBool:YES forKey:@"ManualTargetSwitch"];
+  ApplyOptions(d);
+  EXPECT(env("GTAIV_MANUAL_TARGET_SWITCH") == "1");
   EXPECT(env("GTAIV_NET_NAME") == "(unset)" && env("GTAIV_NET_HOSTS") == "(unset)");
   [d setBool:YES forKey:kNetLanKey];
   ApplyOptions(d);
-  EXPECT(env("GTAIV_AUTO_AIM_X") == "0" && [d boolForKey:@"AutoAimX"]);
+  EXPECT(env("GTAIV_AUTO_AIM") == "0" && [d boolForKey:@"AutoAim"]);
+  EXPECT(env("GTAIV_AUTO_SWITCH_ON_KILL") == "0" && [d boolForKey:@"AutoSwitchOnKill"]);
+  EXPECT(env("GTAIV_MANUAL_TARGET_SWITCH") == "0" && [d boolForKey:@"ManualTargetSwitch"]);
   EXPECT(env("GTAIV_NET_LAN") == "1");
   EXPECT(env("GTAIV_NET_NAME") == "Niko");
   EXPECT(env("GTAIV_NET_HOSTS") == "100.101.102.103, host.example");

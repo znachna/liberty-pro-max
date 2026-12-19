@@ -14,10 +14,12 @@ team=$1 bundle=$2 device=$3
 w=${GTAIV_APPLE_BUILD:-$here/out/apple}
 if [[ ${PLATFORM:-ios} == tvos ]]; then
   os=tvOS family=3 ent=LibertyProMax-tvOS.entitlements name=libertypromax-tvos
+elif [[ ${LPM_PERSONAL:-0} == 1 ]]; then
+  os=iOS family=2 ent=LibertyProMax-Personal.entitlements name=libertypromax-personal
 else
   os=iOS family=1,2 ent=LibertyProMax.entitlements name=libertypromax
 fi
-stub=$w/profile-stub
+stub=$w/profile-stub-$name
 rm -rf $stub && mkdir -p $stub/Stub $w/profiles
 cat > $stub/project.yml <<YML
 name: Stub

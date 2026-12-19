@@ -34,6 +34,10 @@ struct Resolution {
 
 bool IsPhone() { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone; }
 
+bool LocalSavesOnly() {
+  return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"LPMLocalSavesOnly"] boolValue];
+}
+
 // The resolutions the launcher offers. On an iPhone they are also the
 // display modes the game is given besides the usual ones (IosPhoneDisplay).
 const std::array<Resolution, 4>& Resolutions() {
@@ -322,6 +326,11 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
       }
     } else {
       const Fix& f = ip.section == kExtrasSection ? ExtraAt(ip.row) : ShownFix(ip.row);
+      if ([f.key isEqualToString:@"SaveSync"] && LocalSavesOnly()) {
+        cell.textLabel.text = @"Local saves only (Personal Team)";
+        cell.accessoryView = nil;
+        return cell;
+      }
       // (On the iPad the saves go through iCloud Drive: save_cloud.mm.)
       cell.textLabel.text = [f.key isEqualToString:@"SaveSync"] ? @"Saves synced with your Mac through iCloud Drive" : f.title;
       key = f.key;
@@ -688,6 +697,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     window.rootViewController = nil;
 
     ApplyOptions(d);
+    if (LocalSavesOnly()) setenv("GTAIV_SAVE_SYNC", "0", 1);
     ApplyLauncherLanguage(d);
     ApplyLauncherHud(d);
     // The Mac's vsync choice does not apply: here the flag only makes a

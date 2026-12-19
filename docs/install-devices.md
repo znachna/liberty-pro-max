@@ -23,6 +23,44 @@ below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
 pace to the screen, up to 120 fps on a 120 Hz one. The game's log is
 `log.txt` in the app's Documents (Files › On My iPad, or `devicectl`).
 
+### Free Personal Team on iPad (local branch)
+
+This variant uses automatic development signing in Xcode, Increased
+Memory Limit and local saves. It keeps the standard 4 GiB guest address
+space without requesting Extended Virtual Addressing. Test reservations
+on your device first. The iPad mini with A20 Pro on iPadOS 27.3 passed
+the memory probe. Other devices and OS releases can have different limits.
+
+After the Mac build, sign into your free team in Xcode. Connect the
+unlocked iPad by cable, enable Developer Mode and run from the repository
+root. Allow space for the game, your mods and the app.
+
+```sh
+./install-ios.sh --ipad --free
+```
+
+If multiple accounts qualify, append your Team ID. If multiple iPads
+are connected, set `LPM_IPAD_UDID` to choose one. This mode uses a
+separate app identifier, profile and upload state. The installer checks
+the profile, installs the app, resumes complete chunks based on the file
+names and sizes on the device, copies the Mac mods and verifies sizes.
+For changes that keep file sizes identical, manually refresh the affected
+game files. Mods are recopied on a full install.
+
+Free development profiles normally expire after seven days. Keep the
+app on the device and the build directory on the Mac. To request a fresh
+profile and reinstall the existing build in place, run
+
+```sh
+./install-ios.sh --ipad --free --renew
+```
+
+Check the expiry printed by Xcode's profile check. Xcode may reuse
+a still-valid profile. This command verifies the existing data without
+uploading it. If files are missing, rerun the full command above.
+Deleting the app can remove local saves. Back them up in Files before
+deleting the app or changing teams.
+
 ## iPhone (experimental)
 
 The same, with the iPhone connected instead (with both connected,

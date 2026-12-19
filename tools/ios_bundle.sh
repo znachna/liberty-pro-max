@@ -29,6 +29,9 @@ else
   : ${BUILD:=$w/build-ios} ${PREFIX:=$w/prefix-ios} ${OUT:=$w/out}
   : ${PROFILE:=$w/profiles/libertypromax.mobileprovision}
   entitlements=$here/port/ios/LibertyProMax.entitlements
+  if [[ ${LPM_PERSONAL:-0} == 1 ]]; then
+    entitlements=$here/port/ios/LibertyProMax-Personal.entitlements
+  fi
 fi
 : ${ICONS:=$here/out/icons}
 # Default identity: a valid one whose certificate is in the profile.
@@ -94,6 +97,12 @@ prof_ent=$OUT/profile-entitlements.plist
 security cms -D -i $PROFILE | plutil -extract Entitlements xml1 -o $prof_ent -
 # The bundle identifier: the profile's App ID without its team prefix.
 appid=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" $prof_ent)
+if [[ ${LPM_PERSONAL:-0} == 1 ]]; then
+  [[ $appid == "$LPM_TEAM.$LPM_BUNDLE" ]] || { echo "Wrong Personal Team profile" >&2; exit 1; }
+  [[ $(/usr/libexec/PlistBuddy -c "Print :com.apple.developer.kernel.increased-memory-limit" $prof_ent) == true ]] ||
+    { echo "Xcode did not grant Increased Memory Limit" >&2; exit 1; }
+  /usr/libexec/PlistBuddy -c "Add :LPMLocalSavesOnly bool true" $app/Info.plist
+fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ${appid#*.}" $app/Info.plist
 for k in application-identifier com.apple.developer.team-identifier; do
   v=$(/usr/libexec/PlistBuddy -c "Print :$k" $prof_ent)
@@ -105,7 +114,7 @@ done
 # the Mac too). Left out when the profile has no iCloud (the saves then
 # stay on the device).
 container=iCloud.${appid#*.}
-if /usr/libexec/PlistBuddy -c "Print :com.apple.developer.ubiquity-container-identifiers" $prof_ent > /dev/null 2>&1; then
+if [[ ${LPM_PERSONAL:-0} != 1 ]] && /usr/libexec/PlistBuddy -c "Print :com.apple.developer.ubiquity-container-identifiers" $prof_ent > /dev/null 2>&1; then
   sed -i '' "s/iCloud\.\$(PRODUCT_BUNDLE_IDENTIFIER)/$container/g" $ent
   /usr/libexec/PlistBuddy -c "Delete :NSUbiquitousContainers" $app/Info.plist 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :NSUbiquitousContainers dict" \

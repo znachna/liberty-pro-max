@@ -244,6 +244,55 @@ uint32_t Choose(Ctx& c, uint32_t player, uint32_t wanted, const Pick* tap, uint3
 }
 } // namespace
 
+// 0089E3B0 stores the HUD count immediately after the pointer table.
+uint32_t TouchHudItem(uint32_t id) {
+  const auto index=Rd32(id);
+  if (index>=68 || index>=Rd32(0x011F8830)) return 0;
+  return Rd32(0x011F8720+4*index);
+}
+
+// 004AB10A can override the area Y on narrow screens after hud.dat is
+// loaded. Reuse the street baseline. Only touch our own two anchors.
+void TouchPlaceNames() {
+  constexpr uint32_t area=0x011F8C60, street=0x011F8C7C;
+  const auto a=TouchHudItem(area), b=TouchHudItem(street);
+  if (!a || !b || a==b || hook::RdF32(a+0x18)!=.468f ||
+      hook::RdF32(b+0x18)!=.738f || hook::RdF32(b+0x1C)!=.804f) return;
+  if (Rd32(a+0x1C)!=Rd32(b+0x1C)) Wr32(a+0x1C,Rd32(b+0x1C));
+  // 0089C1C0 copies the UTF-16 label to +6C. Estimate advance for long
+  // localizations and always scale from the original HUD width, never
+  // the previously fitted value. Keep the game font, height and fade.
+  for (auto id : {area,street}) {
+    const auto item=id==area ? a : b;
+    const float original=hook::RdF32(id+0xC);
+    if (!(original>0 && original<=2.f) || !Rd8(item+0x11)) continue;
+    float units=0;
+    for (unsigned i=0;i<64;++i) {
+      const auto ch=Rd16(item+0x6C+i*2);
+      if (!ch) break;
+      units+=ch==' ' ? .48f : ch>=0x2E80 ? 1.7f :
+             (ch=='I' || ch=='i' || ch=='l') ? .55f : 1.f;
+    }
+    const float width=std::min(original,6.2f/std::max(1.f,units));
+    if (hook::RdF32(item+0x20)!=width) Wr32(item+0x20,Bits(width));
+  }
+}
+
+// 004A9A31..98 and 004AA2D4..325 publish the drive-by reticle.
+std::optional<touch::ScreenPoint> TouchDriveSight() {
+  for (auto id : {0x011F8D94u,0x011F8D40u}) {
+    const auto item=TouchHudItem(id);
+    if (!item || !Rd8(item+0x11) || !Rd8(item+0x58)) continue;
+    const auto x=hook::RdF32(item+0x18), y=hook::RdF32(item+0x1c);
+    if (x>0 && x<1 && y>0 && y<1) return touch::ScreenPoint{x,y};
+  }
+  return {};
+}
+
+touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side) {
+  return TouchViewMatrix{}.marker({},{side.x,side.y,0}).direction;
+}
+
 bool TouchVehicleExists(uint32_t handle) {
   if (handle==noHandle) return false;
   bool found=false;
@@ -278,6 +327,7 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
   const float cameraAngle=Bearing(camera.m[0][3],camera.m[1][3]);
   const bool follow=request.kind==AimOrder::Follow, tap=request.kind==AimOrder::Tap;
   const bool firing=request.kind==AimOrder::Fire || request.fromFire;
+  const auto sight=request.reticle.value_or(ScreenPoint{.5f,.5f});
   auto consider=[&](const Entity& e,bool car) {
     if (follow && (request.car!=car || e.handle!=request.target)) return;
     if (car) {
@@ -295,7 +345,7 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
     ScreenPoint pixel{};
     const bool visible=camera.project(center,pixel);
     if (firing && !visible) return;
-    const bool deliberate=visible && std::hypot((pixel.x-.5f)*request.aspect,pixel.y-.5f)<.055f;
+    const bool deliberate=visible && std::hypot((pixel.x-sight.x)*request.aspect,pixel.y-sight.y)<.055f;
     if (firing && !follow && !deliberate && !Threat(player,e.addr)) return;
     float score=d;
     if (tap) {
@@ -326,8 +376,10 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
     guide.target=e.handle;
     guide.car=car;
     guide.direction=relative;
-    guide.yaw=visible ? (pixel.x-.5f)*1.65f : relative;
-    guide.pitch=visible ? (pixel.y-.5f)*1.35f : 0;
+    // Match the screen projection to the engine's live drive-by reticle.
+    // Heading is used only to turn towards an off-screen target.
+    guide.yaw=visible ? (pixel.x-sight.x)*request.aspect : relative;
+    guide.pitch=visible ? pixel.y-sight.y : 0;
     if (!std::isfinite(score) || !std::isfinite(guide.yaw) || !std::isfinite(guide.pitch)) return;
     auto it=std::find_if(out.begin(),out.end(),[&](const auto& v){return v.score>score;});
     if (it!=out.end()) {

@@ -12,6 +12,28 @@ struct ScreenPoint { float x, y; };
 constexpr uint32_t noHandle = 0xffffffffu;
 struct CarHint { bool nearby = false, bearing = false; ScreenPoint direction{}; uint32_t handle=noHandle; };
 
+// Probe facing walls in pairs so an isolated post cannot suggest cover.
+// Prefer the nearest pair, using the ped's forward vector to break ties.
+template<class Probe>
+inline ScreenPoint CoverSide(float fx,float fy,Probe solid) {
+  ScreenPoint best{};
+  float score=-2;
+  for (const auto d : {ScreenPoint{1,0},{-1,0},{0,1},{0,-1}}) {
+    const auto pair=[&](float far) {
+      auto span=[&](float lo,float hi) {
+        const float x1=d.x*.28f+d.y*lo, x2=d.x*far+d.y*hi;
+        const float y1=d.y*.28f+d.x*lo, y2=d.y*far+d.x*hi;
+        return solid(std::min(x1,x2),std::min(y1,y2),std::max(x1,x2),std::max(y1,y2));
+      };
+      return span(-.44f,-.12f) && span(.12f,.44f);
+    };
+    if (!pair(1.05f)) continue;
+    const float value=(pair(.67f) ? 3.f : 0.f)+d.x*fx+d.y*fy;
+    if (value>score) { score=value; best=d; }
+  }
+  return best;
+}
+
 inline float Distance2(WorldPoint a, WorldPoint b) {
   const float x=a.x-b.x, y=a.y-b.y, z=a.z-b.z;
   return x*x + y*y + z*z;

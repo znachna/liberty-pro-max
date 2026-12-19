@@ -42,6 +42,10 @@ namespace recomp::gen {
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 bool TouchVehicleExists(uint32_t handle);
+uint32_t TouchHudItem(uint32_t id);
+void TouchPlaceNames();
+std::optional<touch::ScreenPoint> TouchDriveSight();
+touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
 bool TouchCanKick(uint32_t player);
@@ -99,17 +103,10 @@ uint32_t Native(Ctx& c, uint32_t base, uint32_t hash, std::initializer_list<uint
 }
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
-// 0089E3B0 stores the HUD count immediately after the pointer table.
-uint32_t HudItem(uint32_t id) {
-  const auto index=Rd32(id);
-  if (index >= 68 || index >= Rd32(0x011F8830)) return 0;
-  return Rd32(0x011F8720+4*index);
-}
-
 bool TouchRadar() {
   // 004A5C20 controls the phone indicators. Also check HUD_RADAR's own
   // alpha (008726A4), including when scripts fade out the radar.
-  const auto radar=HudItem(0x011F8918);
+  const auto radar=TouchHudItem(0x011F8918);
   return radar && Rd8(radar+0x58) && Rd8(0x011FD1EF) && Rd32(0x010FC10C) &&
          Rd32(0x0112EAC0)!=1 && Rd32(0x011402D4)==0xffffffffu &&
          Rd32(0x00F30468)!=0x12 && !Rd8(0x0120BF79) && !Rd8(0x011F86D0);
@@ -117,7 +114,7 @@ bool TouchRadar() {
 
 void TouchHelp(bool radar) {
   // Always left-aligned in hud.dat. Only change height to clear the radar.
-  const auto item=HudItem(0x011F896C);
+  const auto item=TouchHudItem(0x011F896C);
   if (!item) return;
   const float y=Float(Rd32(item+0x1c));
   const auto next=touch::HelpY(radar);
@@ -160,11 +157,12 @@ void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& f
 
 void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::Context& ctx,uint32_t flags) {
   using namespace touch;
-  const auto request=chase.read();
+  auto request=chase.read();
   if (request.kind==AimOrder::Idle) return;
   Guide best{};
   if ((flags&CanAct) && CombatRole(ctx.layout,flags) && !(flags&NoAssist) &&
       request.vehicle==ctx.vehicle && !ctx.phone && !Rd8(0x018CB4D5)) {
+    if (Chasing(ctx.layout)) request.reticle=TouchDriveSight();
     for (auto candidate:TouchCandidates(player,request)) {
       auto g=candidate.guide;
       if (!g.active) break;
@@ -193,12 +191,16 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
   chase.finish(request,best);
 }
 
-uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle) {
+uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle,touch::ScreenPoint& cover) {
+  static touch::ScreenPoint side{};
   // Recheck the short range queries at 5 Hz, not per displayed frame.
   static uint32_t next=0, oldPed=0, result=0;
   const uint32_t now=Rd32(0x010FCB6C), matrix=Rd32(ped+0x20);
   if (!handle || !matrix) { oldPed=0; return 0; }
-  if (oldPed==ped && int32_t(next-now)>0 && next-now<=200) return result;
+  if (oldPed==ped && int32_t(next-now)>0 && next-now<=200) {
+    if (result&touch::CanCover) cover=TouchCoverDirection(side);
+    return result;
+  }
   next=now+200;
   oldPed=ped;
   const auto X=Rd32(matrix+0x30), Y=Rd32(matrix+0x34), Z=Rd32(matrix+0x38);
@@ -215,13 +217,11 @@ uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle) {
               {Bits(ax),Bits(ay),Bits(z+.03f),Bits(bx),Bits(by),Bits(z+.36f),1,1,0,1,0}));
     };
     if (solid(x-1.05f,y-1.05f,x+1.05f,y+1.05f)) {
-      for (float s : {-1.f,1.f}) {
-        const float a=s<0 ? -1.05f : .28f, b=s<0 ? -.28f : 1.05f;
-        if ((solid(x+a,y-.44f,x+b,y-.12f) && solid(x+a,y+.12f,x+b,y+.44f)) ||
-            (solid(x-.44f,y+a,x-.12f,y+b) && solid(x+.12f,y+a,x+.44f,y+b))) {
-          result|=touch::CanCover;
-          break;
-        }
+      side=touch::CoverSide(Float(Rd32(matrix+0x10)),Float(Rd32(matrix+0x14)),
+          [&](float a,float b,float u,float v) { return solid(x+a,y+b,x+u,y+v); });
+      if (side.x || side.y) {
+        result|=touch::CanCover;
+        cover=TouchCoverDirection(side);
       }
     }
   }
@@ -366,6 +366,7 @@ void f_008A1860(Ctx& c) {
         const bool radar=TouchRadar();
         if (radar) flags|=touch::Radar;
         TouchHelp(radar);
+        TouchPlaceNames();
         if (Rd32(0x011FD3F4) || Rd8(0x011FD40C)) flags|=touch::Messages;
         ctx.layout=in_vehicle ? touch::Vehicle : touch::Foot;
         const bool scene=uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
@@ -397,7 +398,7 @@ void f_008A1860(Ctx& c) {
           if (ctx.layout==touch::Foot) {
             if (modern && weapon==touch::Weapon::Melee && uint8_t(Native(c,base,0x68855BE7,{handle})))
               flags|=touch::InFight;
-            flags|=NearbyActions(c,base,player_ped,handle);
+            flags|=NearbyActions(c,base,player_ped,handle,ctx.cover);
             if (weapon==touch::Weapon::Object) flags&=~(touch::CanPick|touch::Brick);
             else if (touch::PickupPrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668))))
               flags|=touch::CanPick;

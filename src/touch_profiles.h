@@ -47,6 +47,7 @@ struct Context {
   uint32_t hud=0, vehicle=noHandle,slot=0;
   ActivityType activity=ActivityType::Generic;
   CarHint car{};
+  ScreenPoint cover{}; // Unit bearing in screen space, zero when unavailable.
   uint64_t frame=0;
 };
 // Publish role, slot, world prompt and flags together. No guest addresses.
@@ -72,6 +73,26 @@ inline Layout PlayMode(const Context& c,bool roles) {
 inline bool SharedCamera(Layout l) { return Riding(l); }
 inline constexpr double rearDelay=.28, exitDelay=.45, radioDelay=.38;
 inline bool RearView(double duration) { return duration>=rearDelay; }
+inline bool RadioStrip(Layout mode,uint32_t flags,double x,double y) {
+  return Riding(mode) && (flags&CanAct) && !(flags&Disabled) &&
+         x>=.40 && x<=.83 && y>=.025 && y<=.155;
+}
+// Reserve only a short horizontal stroke. Taps still pick a target and
+// vertical/diagonal drags hand control back to the camera.
+struct StationSwipe {
+  bool tracking=false;
+  Action step=Count;
+  bool update(double dx,double dy,double age) {
+    if (!tracking) return false;
+    if (step!=Count) return true;
+    if (age>.55 || (std::abs(dy)>10 && std::abs(dx)<1.65*std::abs(dy))) {
+      tracking=false;
+      return false;
+    }
+    if (std::abs(dx)>=36) step=dx<0 ? Left : Right;
+    return true;
+  }
+};
 inline Action RadioStep(double dx) { return dx < -22 ? Left : Right; }
 inline Action WeaponAction(Layout l,uint32_t hud) {
   if (!(hud&CanAct) || (hud&Disabled)) return Count;
@@ -135,6 +156,7 @@ struct AimOrder {
   bool fromFire=false;
   unsigned turningFrames=0;
   ScreenPoint point{};
+  std::optional<ScreenPoint> reticle; // Current frame only, supplied by GTA's HUD.
 };
 struct Guide {
   bool active=false,visible=false,aligned=false;
@@ -195,7 +217,7 @@ inline Stick Pan(double dx,double dy,double dt,double height,bool aiming,bool sc
   return {dx*gain,dy*gain};
 }
 inline bool AimAligned(float yaw,float pitch,bool visible,bool seen) {
-  return visible && seen && std::abs(yaw)<.075f && std::abs(pitch)<.08f;
+  return visible && seen && std::hypot(yaw,pitch)<.019f;
 }
 inline double Correction(double error,double deadZone,double limit) {
   if (std::abs(error)<=deadZone) return 0;

@@ -193,7 +193,7 @@ inline bool RadarHit(Layout mode, double x, double y, double w, double h) {
 inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save, bool car = false, uint32_t hud = Weapons|CarWeapons|CanAct) {
   // HUD gestures have no independent disc or editor position.
   if (a==WeaponCycle || a==VehicleWeapon || a==LookBack) return false;
-  if (a==Radio && Riding(l)) return !(hud&Disabled);
+  if (a==Radio && Riding(l)) return expanded && !(hud&Disabled);
   if (a==Cover && l==Foot) return !(hud&Disabled) && !save &&
       ((hud&InCover) || ((hud&CanAct) && (hud&CanCover)));
   if (a == Pause && l!=Menu) return !(hud & Radar);

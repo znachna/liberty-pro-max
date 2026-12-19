@@ -74,7 +74,8 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   The game reads a separate HUD file generated from the current install
   or mod, leaving the source unchanged. The Pause button appears in play
   when the radar is hidden. Help stays left-aligned and moves up into
-  the vacated space.
+  the vacated space. District and street share a row between the two
+  groups of controls. Long labels narrow to fit.
   On the city map, drag to pan. Pinch or swipe vertically with two
   fingers to zoom. Tap inside the map to toggle a waypoint.
 - Drag on the left to move. The centre stays at the first touch. Hold
@@ -89,13 +90,18 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   or hold it for lights. The same area works while the weapon graphic fades.
   At speed or in a helicopter hold Exit for 0.45 seconds. A ring shows progress.
 - Tap the camera to change view. Hold it for rear view, then release it.
-  Tap Radio beside the phone for the next station. Swipe left on Radio for
-  the previous one, or hold it to switch the radio on or off.
+  In transport, swipe horizontally across the free upper strip between
+  the phone and the weapon. Left goes back one station and right advances
+  one. Under **…**, tap Radio for next, swipe left for previous or hold it
+  to switch the radio on or off. The game decides whether radio is available.
 - **Vehicle targeting** is experimental. Tap a person or occupied car,
   tap Target to find an enemy in the direction of the camera, or drag it
   towards a sector relative to the vehicle. Drag down for the rear.
   Tap empty space or drag the camera to release. Selecting never fires.
-  The game determines firing arcs. A marker cannot guarantee a clear shot.
+  When the in-game dot or crosshair is visible, camera assistance uses its
+  position. Before it appears the centre is an estimate. The fire button
+  shoots immediately even while turning. The game determines firing arcs,
+  so a marker cannot guarantee a clear shot.
 - Fire is on the left in vehicles and on the right on foot. With vehicle
   assistance, pressing Fire can pick up a visible threat or a person at
   the crosshair. A drag takes manual control. For combined fire, acquire a target,
@@ -122,7 +128,9 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   nearby bricks and pickup hints. Aim at the window and hold **Throw**,
   drag to adjust, then release. A short tap gives a short throw input.
   Grenades use the same gesture. The shield appears near potential cover,
-  and in cover. Aiming alone does not reveal the shield. The game decides whether a surface is usable.
+  and in cover. Its rim arrow estimates the direction to a nearby surface,
+  favouring the one ahead if two are equally near. It disappears in cover.
+  The game decides which surface to use on pressing the button.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.

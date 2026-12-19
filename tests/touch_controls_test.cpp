@@ -17,6 +17,15 @@ int main() {
              "[CRT]\n  HUD_RADAR 0.022,0.059  keep\nHUD_HELP_MESSAGE 0.045,0.300 keep");
   const auto once=hud;
   CHECK(PlaceHud(hud) && hud==once);
+  std::string names="[HD]\nHUD_RADAR 1,1 keep\nHUD_AREA_NAME 0.929,0.872 0.418,0.595 WHITE 255\r\n"
+                    "HUD_STREET_NAME 0.929,0.912 0.418,0.595 GREEN 255\r\n"
+                    "[CRT]\nHUD_AREA_NAME 0.9,0.8 keep\nHUD_STREET_NAME 0.9,0.84 keep\n"
+                    "HUD_AREA_NAME_OTHER 0.2,0.3 keep\n";
+  CHECK(PlaceHud(names));
+  CHECK(names.find("HUD_AREA_NAME 0.468,0.804 0.418,0.595 WHITE 255\r\n")!=names.npos);
+  CHECK(names.find("HUD_STREET_NAME 0.738,0.804 0.418,0.595 GREEN 255\r\n")!=names.npos);
+  CHECK(names.find("[CRT]\nHUD_AREA_NAME 0.468,0.804 keep\nHUD_STREET_NAME 0.738,0.804 keep")!=names.npos);
+  CHECK(names.find("HUD_AREA_NAME_OTHER 0.2,0.3 keep")!=names.npos);
   std::string menu="MID_middle_text_size 0.25 0.50\r\nMID_slider_bar_size 0.5 0.2\n"
                    "SAV_TEXT_SIZE 0.25 0.50 # keep\nHLP_help_text_size invalid";
   CHECK(LargerMenu(menu));
@@ -97,7 +106,7 @@ int main() {
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
-    if (l == Vehicle) CHECK(count == 14);
+    if (l == Vehicle) CHECK(count == 13); // Radio moved to More
     if (l == Phone) CHECK(count == 11);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
@@ -118,13 +127,26 @@ int main() {
   CHECK(Visible(Foot,Reload,false,false,true,false,false,CanAct|PromptB));
   CHECK(!Visible(Foot,Reload,false,true,true,false));
   CHECK(Visible(Foot,Reload,true,true,true,false));
-  for (auto a : {Use, Camera, Radio, Horn, Gas, Brake, Handbrake, DriveByLeft, DriveByRight})
+  for (auto a : {Use, Camera, Horn, Gas, Brake, Handbrake, DriveByLeft, DriveByRight})
     CHECK(Visible(Vehicle,a,false,false,false,false));
   CHECK(!Visible(Foot,Cover,true,true,true,false,false,CanAct|PromptRB));
   CHECK(!Visible(Foot,Cover,false,true,true,false,false,CanAct));
   CHECK(!Visible(Foot,Cover,true,true,true,true,false,CanCover|CanAct));
   CHECK(Visible(Foot,Cover,false,true,true,false,false,InCover));
+  const auto rightWall=[](float lo,float,float hi,float){return lo<.6f && hi>.6f;};
+  CHECK(CoverSide(0,1,rightWall).x==1);
+  CHECK(CoverSide(0,1,[](float,float y,float,float){return y<-.8f;}).y==-1);
+  CHECK(CoverSide(0,1,[](float,float y,float x,float){return y>.1f && x>.8f;}).x==0);
+  CHECK(CoverSide(0,1,[](float,float,float x,float y){return x>.5f || y>.8f;}).x==1);
+  CHECK(CoverSide(0,1,[](float,float,float x,float y){return x>.5f || y>.5f;}).y==1);
   CHECK(!RearView(.26) && RearView(.29));
+  StationSwipe previous{true},nextStation{true},vertical{true},slow{true};
+  CHECK(previous.update(-12,3,.1) && previous.step==Count);
+  CHECK(previous.update(-45,6,.2) && previous.step==Left);
+  CHECK(previous.update(50,0,.7) && previous.step==Left);
+  CHECK(nextStation.update(40,4,.14) && nextStation.step==Right);
+  CHECK(!vertical.update(5,18,.1) && !vertical.update(-50,20,.2));
+  CHECK(!slow.update(50,2,.7) && slow.step==Count);
   CHECK(RadioStep(-30)==Left && RadioStep(0)==Right && RadioStep(40)==Right);
   for (int i=0;i<LayoutCount;++i) {
     const Layout mode=Layout(i);
@@ -134,8 +156,14 @@ int main() {
       if (b.action==DriveBy || b.action==FlightFire || b.action==AuxFire) CHECK(b.x<1366);
       if (b.action==Attack) CHECK(b.x>1366);
     }
+    if (!Riding(mode)) CHECK(!RadioStrip(mode,CanAct,.6,.08));
     if (Riding(mode)) {
-      CHECK(SharedCamera(mode) && Visible(mode,Radio,false,false,false,false));
+      CHECK(SharedCamera(mode) && !Visible(mode,Radio,false,false,false,false));
+      CHECK(Visible(mode,Radio,true,false,false,false));
+      CHECK(!Visible(mode,Radio,true,false,false,false,false,Disabled));
+      CHECK(RadioStrip(mode,CanAct,.6,.09));
+      CHECK(!RadioStrip(mode,CanAct,.92,.1) && !RadioStrip(mode,CanAct,.08,.13));
+      CHECK(!RadioStrip(mode,Disabled|CanAct,.6,.09) && !RadioStrip(mode,CanAct,.6,.4));
       CHECK(std::any_of(Buttons(mode).begin(),Buttons(mode).end(),[](Button b){ return b.action==Radio; }));
     }
   }
@@ -143,7 +171,7 @@ int main() {
   CHECK(Pan(-2,0,.016,756,false,false).x<-.27);
   CHECK(Pan(1,0,.016,756,true,true).x<Pan(1,0,.016,756,false,false).x);
   CHECK(Pan(2,0,.016,756,false,false).x==Pan(4,0,.032,756,false,false).x);
-  CHECK(!AimAligned(0,0,true,false) && !AimAligned(0,0,false,true) && AimAligned(.01f,.02f,true,true));
+  CHECK(!AimAligned(0,0,true,false) && !AimAligned(0,0,false,true) && AimAligned(.01f,.01f,true,true) && !AimAligned(.01f,.02f,true,true));
   CHECK(Steer(0,1,.05) > .39 && Steer(0,1,.05) < .41);
   CHECK(Steer(.25,-1,.05)<0 && Steer(.25,0,.05)==0);
   CHECK(Steer(-.9,-1,.05)==-1 && Steer(.9,1,.05)==1);
@@ -360,6 +388,7 @@ int main() {
   CHECK(lock.read().turningFrames==1 && !lock.read().acquired);
   lock.finish(lock.read(),Guide{true,true});
   CHECK(lock.read().acquired && lock.read().turningFrames==0);
+  CHECK(!AimAligned(.035f,0,true,true));
   CHECK(Correction(.01,.02,.7)==0 && Correction(-2,.02,.7)==-.7);
   for (auto [w,h] : {std::pair{1158.,756.}, {1127.,710.}, {1014.,720.}, {1356.,970.}, {970.,670.}, {795.,361.}}) {
     for (int index=0;index<LayoutCount;++index) {

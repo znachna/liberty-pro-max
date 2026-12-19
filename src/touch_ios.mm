@@ -256,6 +256,7 @@ struct Track {
   bool radar = false, stick = false, swiped = false, pointer = false, scroll = false, tapOnly = false;
   bool guarded = false, radioHeld = false;
   double repeatAt=0;
+  StationSwipe station;
   Pedal pedal;
   PhoneDrag drag;
   CGPoint start{}, last{}, at{};
@@ -293,7 +294,7 @@ struct Track {
   UIView* _liftKnob;
   RunGesture _run;
   CarHint _car;
-  UIImageView* _carArrow;
+  UIImageView *_carArrow, *_coverArrow;
   float _steering;
   Combat _combat;
   UIView *_ring, *_knob;
@@ -338,16 +339,21 @@ struct Track {
     _liftKnob.layer.borderWidth=2;
     _liftKnob.hidden=YES;
     [self addSubview:_liftKnob];
-    _carArrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowtriangle.down.fill"]];
-    _carArrow.bounds = CGRectMake(0,0,15,12);
-    _carArrow.tintColor = UIColor.whiteColor;
-    _carArrow.userInteractionEnabled = NO;
-    _carArrow.layer.shadowColor = UIColor.blackColor.CGColor;
-    _carArrow.layer.shadowOpacity = 1;
-    _carArrow.layer.shadowRadius = 2;
-    _carArrow.layer.shadowOffset = CGSizeZero;
-    _carArrow.hidden = YES;
-    [self addSubview:_carArrow];
+    auto arrow=[&]() {
+      UIImageView* v=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrowtriangle.down.fill"]];
+      v.bounds=CGRectMake(0,0,15,12);
+      v.tintColor=UIColor.whiteColor;
+      v.userInteractionEnabled=NO;
+      v.layer.shadowColor=UIColor.blackColor.CGColor;
+      v.layer.shadowOpacity=1;
+      v.layer.shadowRadius=2;
+      v.layer.shadowOffset=CGSizeZero;
+      v.hidden=YES;
+      [self addSubview:v];
+      return v;
+    };
+    _carArrow=arrow();
+    _coverArrow=arrow();
     _ring = [UIView new];
     _knob = [UIView new];
     for (UIView* v in @[_ring, _knob]) {
@@ -405,7 +411,7 @@ struct Track {
   _mark.hidden=_liftKnob.hidden=YES;
   _steering = 0;
   _enterAt = 0;
-  _carArrow.hidden = YES;
+  _carArrow.hidden = _coverArrow.hidden = YES;
   _phoneKeys = {};
   _stationKeys = {};
   touch::phoneInput=false;
@@ -513,16 +519,16 @@ struct Track {
 }
 
 // Leave the action at thumb height. Only the rim marker turns with the camera.
-- (void)placeCar {
-  _carArrow.hidden = YES;
-  if (_layout != Foot || _expanded || _save || !_car.nearby) return;
-  UIView* button = _buttons[Use];
-  if (button.hidden || !_car.bearing) return;
-  const CGFloat r = button.bounds.size.width/2 + 6;
-  const CGFloat dx = _car.direction.x, dy = _car.direction.y;
-  _carArrow.center = CGPointMake(button.center.x+r*dx, button.center.y+r*dy);
-  _carArrow.transform = CGAffineTransformMakeRotation(-std::atan2(dx,dy));
-  _carArrow.hidden = NO;
+- (void)placeArrow:(UIImageView*)arrow action:(Action)action direction:(ScreenPoint)d {
+  arrow.hidden=YES;
+  if (_layout!=Foot || _save || !std::isfinite(d.x) || !std::isfinite(d.y) ||
+      std::hypot(d.x,d.y)<.5) return;
+  UIView* button=_buttons[action];
+  if (!button || button.hidden) return;
+  const CGFloat r=button.bounds.size.width/2+6;
+  arrow.center=CGPointMake(button.center.x+r*d.x,button.center.y+r*d.y);
+  arrow.transform=CGAffineTransformMakeRotation(-std::atan2(d.x,d.y));
+  arrow.hidden=NO;
 }
 
 - (Action)hit:(CGPoint)p {
@@ -622,7 +628,11 @@ struct Track {
       chase.issue(shot);
     }
     if (t.action==Gas) t.pedal.armed=_combo && _guide.active;
-    t.stick = _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
+    if (t.action==Count && !t.scroll && !t.pointer) {
+      const auto p=[self normalized:t.at];
+      t.station.tracking=RadioStrip(_layout,_hud,p.x,p.y);
+    }
+    t.stick = !t.station.tracking && _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
         (!PhoneDriving(_layout) || t.at.y>CGRectGetMidY(self.bounds)) && !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
     if (t.stick && std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) {
       if (!(_layout==Foot && Equipment{_weapon}.tapAim(_enabled)) && !(Chasing(_layout) && _assist)) continue;
@@ -742,6 +752,7 @@ struct Track {
       continue;
     }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
+    if (t.station.update(dx,dy,CACurrentMediaTime()-t.began)) continue;
     if (std::hypot(dx,dy)>(t.action==TrackAim || t.radar ? 16. : 5.)) {
       if (!t.swiped && (Chasing(_layout) || _layout==Pilot) && ((!t.stick && t.action==Count) ||
           t.action==DriveBy || t.action==DriveByRight || t.action==DriveByLeft)) {
@@ -788,9 +799,15 @@ struct Track {
   for (UITouch* finger in touches) {
     auto it = _tracks.find((__bridge void*)finger);
     if (it == _tracks.end()) continue;
-    const Track t = it->second;
+    Track t = it->second;
     _tracks.erase(it);
     const CGPoint end = [finger locationInView:self];
+    if (t.station.update(end.x-t.start.x,end.y-t.start.y,now-t.began) &&
+        (t.station.step!=Count || std::hypot(end.x-t.start.x,end.y-t.start.y)>10)) {
+      if (t.station.step!=Count && (_hud&CanAct) && !(_hud&Disabled))
+        _stationKeys.push(t.station.step);
+      continue;
+    }
     if (t.radar) {
       if (!t.swiped && now-t.began<.4 && std::hypot(end.x-t.start.x,end.y-t.start.y)<=16)
         _until[Pause] = now+.105;
@@ -1010,7 +1027,7 @@ struct Track {
   _liftKnob.hidden=YES;
   double dx = 0, dy = 0;
   for (auto& [key,t] : _tracks) {
-    if (t.radar || t.pointer || t.scroll || t.tapOnly) continue;
+    if (t.radar || t.pointer || t.scroll || t.tapOnly || t.station.tracking) continue;
     if (t.repeatAt) {
       if (!_onCall && now>=t.repeatAt && _phoneKeys.key==Count && _phoneKeys.pending.empty()) {
         _phoneKeys.push(t.action);
@@ -1104,7 +1121,10 @@ struct Track {
     [self refresh];
   }
   if (!_aiming || weapon != Weapon::Gun) touch::switchTarget = 0;
-  [self placeCar];
+  const bool enter=!_expanded && _car.nearby && _car.bearing;
+  const bool cover=fresh && (hud&CanCover) && !(hud&InCover);
+  [self placeArrow:_carArrow action:Use direction:(enter ? _car.direction : ScreenPoint{})];
+  [self placeArrow:_coverArrow action:Cover direction:(cover ? context.cover : ScreenPoint{})];
   touch::meleeHeld=melee && _combat.latched && _enabled && (hud&CanAct);
   const bool wasAiming = touch::aiming.load();
   const bool aimingGun = _aiming && weapon == Weapon::Gun;
@@ -1165,8 +1185,8 @@ struct Track {
     _lookX=rightStick.x;
     _lookY=rightStick.y;
   } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack] && !pan.x && !pan.y) {
-    _lookX=Correction(_guide.yaw,.02,.73);
-    _lookY=Correction(_guide.pitch,.02,.48);
+    _lookX=Correction(_guide.yaw,.007,.73);
+    _lookY=Correction(_guide.pitch,.007,.48);
   }
   touch::panning=mode!=Activity && mode!=Menu && !PhoneView(mode) &&
                   (_lookX || _lookY || (_guide.active && !_preview && mode!=Pilot));

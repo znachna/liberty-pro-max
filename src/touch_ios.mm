@@ -17,7 +17,7 @@
 #include <cstdio>
 #include "option.h"
 #include "touch_controls.h"
-#include "touch_layout.h"
+#include "touch_navigation.h"
 
 namespace {
 
@@ -25,9 +25,9 @@ using namespace touch;
 struct Context {
   Layout layout;
   Weapon weapon;
-  bool save;
+  bool save, phone, call;
 };
-std::atomic<Context> g_context{{Menu, Weapon::Other, false}};
+std::atomic<Context> g_context{{Menu, Weapon::Other, false, false, false}};
 constexpr int A = SDL_GAMEPAD_BUTTON_SOUTH, B = SDL_GAMEPAD_BUTTON_EAST, X = SDL_GAMEPAD_BUTTON_WEST,
               Y = SDL_GAMEPAD_BUTTON_NORTH, LS = SDL_GAMEPAD_BUTTON_LEFT_STICK,
               RS = SDL_GAMEPAD_BUTTON_RIGHT_STICK, LB = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
@@ -107,7 +107,7 @@ bool Russian() {
 bool Arrow(Action a) {
   return a == SteerLeft || a == SteerRight || (a >= Up && a <= Right);
 }
-void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingNow) {
+void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingNow, bool compact = false) {
   const bool ru = Russian();
   NSString* title = ru ? @(b.ru) : @(b.en);
   NSString* icon = @(b.symbol);
@@ -142,7 +142,8 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
       [UIColor colorWithWhite:.035 alpha:.56];
   for (UIView* child in v.subviews) [child removeFromSuperview];
   UIImage* glyph = [UIImage systemImageNamed:icon];
-  bool large = Arrow(b.action) || b.action == Pause;
+  const bool large = Arrow(b.action) || b.action == Pause || b.action == More ||
+      (compact && !saving && b.action != Use && b.action != Accept && b.action != Cancel && b.action != Close);
   if (glyph) {
     UIImageView* iv = [[UIImageView alloc] initWithImage:glyph];
     iv.tintColor = white;
@@ -161,7 +162,7 @@ void Decorate(UIView* v, const Button& b, Weapon weapon, bool save, bool aimingN
     name.adjustsFontSizeToFitWidth = YES;
     [v addSubview:name];
   }
-  if (pad.length && !large) {
+  if (pad.length && !large && (!compact || b.action == Use)) {
     UILabel* hint = [UILabel new];
     hint.text = pad;
     hint.textAlignment = NSTextAlignmentCenter;
@@ -203,7 +204,8 @@ UIView* Disc(UIView* host, const Button& b, Layout mode, NSDictionary* positions
 
 struct Track {
   Action action = Count;
-  bool stick = false, swiped = false;
+  bool stick = false, swiped = false, pointer = false, scroll = false;
+  PhoneDrag drag;
   CGPoint start{}, last{}, at{};
   double began = 0;
 };
@@ -221,6 +223,11 @@ struct Track {
   Layout _layout;
   Weapon _weapon;
   bool _save, _enabled, _manual, _aiming, _showPhone, _kick, _phoneCall;
+  bool _expanded, _wasPhone, _onCall, _running;
+  double _openingUntil, _nextBack;
+  unsigned _backs;
+  PhoneKeys _phoneKeys;
+  UILabel* _phoneHelp;
   Combat _combat;
   UIView *_ring, *_knob;
   CGRect _area;
@@ -234,6 +241,16 @@ struct Track {
     self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _enabled = OptionOn("GTAIV_AUTO_AIM",false) && !OptionOn("GTAIV_NET_LAN",false);
     _manual = _enabled && OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false);
+    _phoneHelp = [UILabel new];
+    _phoneHelp.userInteractionEnabled = NO;
+    _phoneHelp.textAlignment = NSTextAlignmentCenter;
+    _phoneHelp.textColor = UIColor.whiteColor;
+    _phoneHelp.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _phoneHelp.backgroundColor = [UIColor colorWithWhite:0 alpha:.55];
+    _phoneHelp.layer.cornerRadius = 14;
+    _phoneHelp.clipsToBounds = YES;
+    _phoneHelp.hidden = YES;
+    [self addSubview:_phoneHelp];
     _ring = [UIView new];
     _knob = [UIView new];
     for (UIView* v in @[_ring, _knob]) {
@@ -255,6 +272,10 @@ struct Track {
 
 - (void)releaseAll {
   _tracks.clear();
+  menuPointer.cancel();
+  _phoneKeys = {};
+  _backs = 0;
+  touch::running = _running = false;
   std::fill_n(_until, Count, 0.);
   _combat = {};
   touch::aiming = false;
@@ -268,15 +289,45 @@ struct Track {
 }
 
 - (void)refresh {
-  for (const auto& b : Buttons(_layout))
-    Decorate(_buttons[b.action], b, _weapon, _save, _aiming);
+  const bool phone = _layout == Phone && _phoneCall;
+  for (const auto& b : Buttons(_layout)) {
+    UIView* v = _buttons[b.action];
+    v.hidden = !Visible(_layout,b.action,_expanded,_weapon != Weapon::Melee,_aiming,_save);
+    if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
+    if (phone && _onCall && (b.action == Accept || b.action == Close)) v.hidden = YES;
+    if (v.hidden) continue;
+    Button shown = b;
+    if (_layout == Foot && b.action == Attack && _weapon == Weapon::Melee) shown.symbol = "figure.boxing";
+    if (b.action == More && _expanded) shown.symbol = "xmark";
+    if (b.action == Use && _layout == Foot && !_save) shown.symbol = "car.fill";
+    if (phone && b.action == Cancel && _onCall) {
+      shown.en = "Hang up";
+      shown.ru = "Отбой";
+    }
+    Decorate(v,shown,_weapon,_save,_aiming,!_expanded);
+    if (phone && b.action == Accept) v.backgroundColor = [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95];
+    if (phone && b.action == Cancel) v.backgroundColor = [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95];
+  }
+  _phoneHelp.hidden = !phone || _expanded || _onCall;
+  if (!_phoneHelp.hidden) {
+    _phoneHelp.text = Russian() ? @"Листай ↕   •   Тап — выбрать" : @"Swipe ↕ to scroll   •   Tap to select";
+    _phoneHelp.bounds = CGRectMake(0,0,260,30);
+    _phoneHelp.center = CGPointMake(CGRectGetMidX(_area),CGRectGetMaxY(_area)-_area.size.height*.215);
+  }
+}
+
+- (touch::Point)normalized:(CGPoint)p {
+  return touch::Point::normalize(p.x,p.y,self.bounds.size.width,self.bounds.size.height);
 }
 
 - (void)show:(Layout)layout {
   [self releaseAll];
+  if (_layout != layout) _expanded = layout == Phone && !_phoneCall;
   _layout = layout;
+  std::fprintf(stderr, "touch: layout=%s\n", layout == Menu ? "menu" : layout == Vehicle ? "vehicle" :
+               layout == Foot ? "foot" : _phoneCall ? "phone" : "navigation");
   _area = Usable(self);
-  _radius = std::clamp(_area.size.height * .091, 44., 86.);
+  _radius = std::min(125.,_area.size.height * .30);
   for (int i=0; i<Count; ++i) {
     [_buttons[i] removeFromSuperview];
     _buttons[i] = nil;
@@ -310,13 +361,38 @@ struct Track {
     t.start = t.last = t.at = [finger locationInView:self];
     t.began = now;
     t.action = [self hit:t.at];
-    t.stick = t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
+    if (t.action == More || (t.action == Nav && _layout == Menu)) {
+      _expanded = !_expanded;
+      [self refresh];
+      continue;
+    }
+    if (t.action == Count && _layout == Menu) {
+      if (std::any_of(_tracks.begin(),_tracks.end(),[](const auto& e){return e.second.pointer;})) continue;
+      t.pointer = true;
+      menuPointer.begin([self normalized:t.at]);
+    }
+    if (_layout == Phone && _phoneCall) {
+      if (t.action == Close) {
+        _phoneKeys.select(Cancel);
+        _backs = 5;
+        _nextBack = now + .27;
+        continue;
+      }
+      if (t.action == Accept || t.action == Cancel || Arrow(t.action)) {
+        _backs = 0;
+        if (Arrow(t.action)) _phoneKeys.push(t.action);
+        else _phoneKeys.select(t.action);
+        continue;
+      }
+      t.scroll = !_onCall && t.action == Count && t.at.x >= self.bounds.size.width * .50;
+    }
+    t.stick = !t.pointer && !t.scroll && t.action == Count && t.at.x < CGRectGetMidX(self.bounds);
     if (t.stick) {
       if (std::any_of(_tracks.begin(), _tracks.end(), [](const auto& e){ return e.second.stick; })) continue;
       _ring.bounds = CGRectMake(0,0,2*_radius,2*_radius);
       _ring.layer.cornerRadius = _radius;
-      _knob.bounds = CGRectMake(0,0,_radius*.86,_radius*.86);
-      _knob.layer.cornerRadius = _radius*.43;
+      _knob.bounds = CGRectMake(0,0,_radius*.72,_radius*.72);
+      _knob.layer.cornerRadius = _radius*.36;
       _ring.center = _knob.center = t.at;
       _ring.hidden = _knob.hidden = NO;
     }
@@ -324,11 +400,13 @@ struct Track {
       _kick = t.action == Reload;
       _combat.begin(now,_weapon,_enabled,_aiming);
     }
-    if (t.action == Call || t.action == Close || t.action == Nav) {
+    if (t.action == Call || t.action == Nav) {
       _showPhone = _layout != Phone;
       _phoneCall = t.action == Call;
-      [self show:_showPhone ? Phone : g_context.load().layout];
-      if (t.action != Nav) _until[_showPhone ? Up : Cancel] = now + .1;
+      _openingUntil = now + 1.25;
+      const auto game = g_context.load();
+      [self show:_showPhone ? Phone : game.layout];
+      if (_phoneCall && !game.phone) _phoneKeys.push(Up);
       return;
     }
     if (_save && t.action == Use) {
@@ -350,7 +428,13 @@ struct Track {
     auto it = _tracks.find((__bridge void*)finger);
     if (it == _tracks.end()) continue;
     Track& t = it->second;
+    CGPoint prev = t.at;
     t.at = [finger locationInView:self];
+    if (t.pointer) { menuPointer.move([self normalized:t.at]); continue; }
+    if (t.scroll) {
+      t.drag.step(t.at.x-prev.x,t.at.y-prev.y,_phoneKeys);
+      continue;
+    }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
     if (t.action == Aim && _manual && _weapon == Weapon::Gun && !t.swiped &&
         std::abs(dx) > 30 && std::abs(dx) > std::abs(dy)) {
@@ -376,6 +460,13 @@ struct Track {
     const Track t = it->second;
     _tracks.erase(it);
     const CGPoint end = [finger locationInView:self];
+    if (t.pointer) { menuPointer.end([self normalized:end]); continue; }
+    if (t.scroll) {
+      if (_onCall) continue;
+      if (!t.drag.moved && now-t.began < .4 && std::hypot(end.x-t.start.x,end.y-t.start.y)<14)
+        _phoneKeys.push(Accept);
+      continue;
+    }
     if (t.stick) _ring.hidden = _knob.hidden = YES;
     if (t.action == Aim && !t.swiped && now-t.began < .29 &&
         std::hypot(end.x-t.start.x,end.y-t.start.y) < 22)
@@ -393,7 +484,21 @@ struct Track {
 
 - (void)tick {
   const auto context = g_context.load();
-  if (context.layout == Menu) _showPhone = false;
+  const double now = CACurrentMediaTime();
+  const bool callChanged = _onCall != context.call;
+  _onCall = context.call;
+  if (callChanged) {
+    _phoneKeys = {};
+    _backs = 0;
+  }
+  if (context.layout == Menu) {
+    _showPhone = _phoneCall = false;
+  } else if (context.phone && !_wasPhone) {
+    _showPhone = _phoneCall = true;
+  } else if (_phoneCall && !context.phone && (_wasPhone || now > _openingUntil)) {
+    _showPhone = _phoneCall = false;
+  }
+  _wasPhone = context.phone && context.layout != Menu;
   const Layout mode = _showPhone ? Phone : context.layout;
   const Weapon weapon = mode == Foot ? context.weapon : Weapon::Other;
   const bool save = mode == Foot && context.save;
@@ -411,25 +516,29 @@ struct Track {
   _weapon = weapon;
   _save = save;
   if (mode != _layout || !CGRectEqualToRect(Usable(self),_area)) [self show:mode];
-  else if (changed) [self refresh];
-  if (mode == Phone) _buttons[Close].hidden = !_phoneCall;
-
-  const double now = CACurrentMediaTime();
+  else if (changed || callChanged) [self refresh];
   const double dt = std::clamp(now-_lastTick,1./240,1./20);
   _lastTick = now;
   bool down[Count] = {};
   for (int i=0; i<Count; ++i) down[i] = _until[i] > now;
+  if (mode == Phone && _phoneCall) {
+    if (_backs && now >= _nextBack && context.phone && !context.call) {
+      _phoneKeys.select(Cancel);
+      _nextBack = now + .27;
+      --_backs;
+    }
+    Action key = _phoneKeys.sample(now);
+    if (key != Count) down[key] = true;
+  }
   Stick stick{};
   double dx = 0, dy = 0;
   for (auto& [key,t] : _tracks) {
+    if (t.pointer || t.scroll) continue;
     const Action a = t.action;
     if (a != Count && a != WeaponCycle && a != Radio) down[a] = true;
     if (t.stick) {
-      stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius);
-      if (stick.run && std::hypot(t.at.x-t.start.x,t.at.y-t.start.y) > _radius) {
-        t.start = CGPointMake(t.at.x-stick.x*_radius,t.at.y-stick.y*_radius);
-        _ring.center = t.start;
-      }
+      // Anchor where the finger landed, just like the original release.
+      stick = Move(t.at.x-t.start.x,t.at.y-t.start.y,_radius,_running);
       _knob.center = CGPointMake(t.start.x+stick.x*_radius,t.start.y+stick.y*_radius);
     } else if (a == Count || a == Attack || a == Sprint || a == DriveBy || a == RawTrigger) {
       dx += t.at.x-t.last.x;
@@ -445,21 +554,27 @@ struct Track {
   }
   if (!_aiming || weapon != Weapon::Gun) touch::switchTarget = 0;
   touch::aiming = _aiming && weapon == Weapon::Gun;
-  if (mode == Foot && stick.run && !_aiming && !down[RawTrigger] && !down[Attack] && !save) down[Sprint] = true;
+  _running = mode == Foot && stick.run && !_aiming && !down[RawTrigger] && !down[Attack] && !save;
+  touch::running = _running;
+  if (_running) down[Sprint] = true;
+  _ring.layer.borderColor = (_running ? UIColor.systemMintColor : UIColor.whiteColor).CGColor;
+  _ring.layer.borderWidth = _running ? 4 : 2;
   if (down[SteerLeft] != down[SteerRight]) stick.x = down[SteerLeft] ? -1 : 1;
   bool buttons[SDL_GAMEPAD_BUTTON_COUNT] = {};
   for (int i=0; i<Count; ++i) {
     const Action a = Action(i);
     const int button = PadButton(a);
     if (down[i] && button >= 0 && !(melee && a == Reload)) buttons[button] = true;
-    if (!_buttons[i]) continue;
+    if (!_buttons[i] || _buttons[i].hidden) continue;
     const bool lit = down[i] || (a == Aim && _aiming) || (a == Attack && (combat.punch || combat.fire));
-    const CGFloat alpha = lit || (save && a == Use) ? 1. : .82;
+    const CGFloat alpha = lit || (save && a == Use) ? 1. : (mode == Phone || _expanded ? .88 : .62);
     UIView* v = _buttons[i];
     if (std::abs(v.alpha-alpha) > .001 || lit != !CGAffineTransformIsIdentity(v.transform)) {
       v.alpha = alpha;
       v.transform = lit ? CGAffineTransformMakeScale(1.06,1.06) : CGAffineTransformIdentity;
       v.backgroundColor = lit ? [UIColor colorWithRed:.05 green:.45 blue:.39 alpha:.94] :
+          mode == Phone && _phoneCall && a == Accept ? [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95] :
+          mode == Phone && _phoneCall && a == Cancel ? [UIColor colorWithRed:.78 green:.15 blue:.2 alpha:.95] :
           save && a == Use ? [UIColor colorWithRed:.43 green:.29 blue:0 alpha:.92] :
                             [UIColor colorWithWhite:.035 alpha:.56];
     }
@@ -504,7 +619,7 @@ struct Track {
     UIView* top = window.rootViewController.view;
     self.view = [[GtaivTouchView alloc] initWithFrame:top.bounds];
     [top addSubview:self.view];
-    std::fprintf(stderr,"touch: %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
+    std::fprintf(stderr,"touch: compact + menu taps %.0fx%.0f, auto-aim=%d on-kill=%d manual=%d\n",
         top.bounds.size.width,top.bounds.size.height,OptionOn("GTAIV_AUTO_AIM",false),
         OptionOn("GTAIV_AUTO_SWITCH_ON_KILL",false),OptionOn("GTAIV_MANUAL_TARGET_SWITCH",false));
   }
@@ -521,8 +636,8 @@ void GtaivTouchStart() {
   [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSDefaultRunLoopMode];
 }
 
-void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, bool save) {
-  g_context.store({!in_game || menu ? Menu : in_vehicle ? Vehicle : Foot, weapon, save});
+void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, bool save, bool phone, bool call) {
+  g_context.store({!in_game || menu ? Menu : in_vehicle ? Vehicle : Foot, weapon, save, phone, call});
 }
 
 // Drag the same discs used in play. Store only normalized centres, so safe
@@ -568,7 +683,7 @@ void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, Weapon weapon, 
     [_bar.widthAnchor constraintLessThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.widthAnchor constant:-40]
   ]];
   UILabel* help = [UILabel new];
-  help.text = @"Drag buttons to move them\nTap Aim to lock • Swipe Aim to switch\nY at a bed saves • LB picks up items";
+  help.text = @"Drag to move • … shows extra buttons\nTap Aim to lock • Swipe Aim to switch\nSwipe the phone to scroll • Tap to select";
   help.textAlignment = NSTextAlignmentCenter;
   help.textColor = UIColor.secondaryLabelColor;
   help.numberOfLines = 0;

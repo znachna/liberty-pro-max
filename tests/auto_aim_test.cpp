@@ -8,6 +8,7 @@
 
 namespace recomp::gen {
 void f_00A60260(Ctx&);
+void hook_009989A7(Ctx&);
 void f_00A5B190(Ctx&);
 void hook_00A5B2F9(Ctx&);
 void hook_00996E15(Ctx&);
@@ -90,6 +91,7 @@ int main(int argc, char** argv) {
   setenv("GTAIV_AUTO_SWITCH_ON_KILL", argv[2], 1);
   setenv("GTAIV_MANUAL_TARGET_SWITCH", argv[3], 1);
   setenv("GTAIV_NET_LAN", argv[4], 1);
+  setenv("GTAIV_ALWAYS_RUN", "0", 1);
   const bool enabled = *argv[1] == '1' && *argv[4] == '0';
   automatic = *argv[2] == '1';
   manual = *argv[3] == '1';
@@ -98,6 +100,13 @@ int main(int argc, char** argv) {
   if (!p.mem.Reserve() || !p.mem.Commit(0x10000, 0x1900000, Prot::RW)) return 2;
   constexpr uint32_t pad = 0x011D8EA8;
   Ctx c{};
+  c.eax = 255;
+  for (bool held : {false,true,false}) {
+    touch::running = held;
+    hook_009989A7(c);
+    CHECK(bool(c.eflags & 1) == held);
+  }
+  c.eax = 0;
   c.esi = c.ebp = pad;
   c.esp = 0x20000;
   Wr32(c.esp, 0x00A624C2);

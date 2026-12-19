@@ -9,6 +9,7 @@ namespace touch {
 // Only the UIKit overlay publishes touch intent. A physical pad can produce
 // exactly the same LT value but must keep its own aim settings.
 inline std::atomic<bool> aiming{false};
+inline std::atomic<bool> running{false};
 inline std::atomic<int> switchTarget{0};
 
 enum class Weapon { Melee, Gun, Other };
@@ -22,11 +23,11 @@ struct Stick {
   double x, y;
   bool run;
 };
-inline Stick Move(double x, double y, double radius) {
+inline Stick Move(double x, double y, double radius, bool runningAlready = false) {
   const double length = std::hypot(x, y);
-  if (length < radius * .08) return {};
+  if (!length) return {};
   const double scale = std::min(length / radius, 1.) / length;
-  return {x * scale, y * scale, length >= radius * .95};
+  return {x * scale, y * scale, length >= radius * (runningAlready ? .54 : .70)};
 }
 
 // A tap must survive several game polls: first acquire with LT, then

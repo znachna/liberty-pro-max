@@ -32,7 +32,9 @@
 #endif
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 #include "touch_controls.h"
-void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon weapon, bool save);
+#include "touch_navigation.h"
+void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon weapon, bool save,
+                       bool phone, bool call);
 #endif
 
 namespace recomp::gen {
@@ -59,6 +61,7 @@ enum : uint32_t {
   FORCE_WEATHER_NOW = 0x63737D31,
   IS_CHAR_IN_ANY_CAR = 0x71184DA3,
   IS_PAUSE_MENU_ACTIVE = 0x6C4568A7,
+  IS_MOBILE_PHONE_CALL_ONGOING = 0x698F6172,
   GET_TIME_OF_DAY = 0x384B3876,
   GET_INTERIOR_FROM_CHAR = 0x028227F7,
 };
@@ -134,6 +137,26 @@ void GtaivBloomSettingsFrame(Ctx& c);  // bloom_menu.cpp
 void GtaivTrainerFrame(Ctx& c);  // trainer.cpp
 void GtaivNowPlayingFrame(Ctx& c);  // now_playing.cpp
 
+// ADD ESP,4 immediately after 005B4B70. TEST BL,BL overwrites the flags.
+// Patch only the frontend mouse sample, never the system mouse or Fire.
+void hook_005B6C3C(Ctx& c) {
+  c.esp += 4;
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  touch::MenuPointer::Event event;
+  if (!touch::menuPointer.poll(Rd8(0x010FC63F) != 0, event)) return;
+  // 00405CD0 stores the render size and reciprocals used by GET_MOUSE_POSITION.
+  const int w = Rd32(0x01752068), h = Rd32(0x01752054);
+  if (w < 1 || h < 1 || w > 16384 || h > 16384) return;
+  const int x = touch::Point::pixel(event.point.x,w);
+  const int y = touch::Point::pixel(event.point.y,h);
+  Wr32(0x017945D0, x - int(Rd32(0x017945BC)));
+  Wr32(0x017945C0, y - int(Rd32(0x017945C8)));
+  Wr32(0x017945BC, x);
+  Wr32(0x017945C8, y);
+  if (event.down) Wr32(0x017945CC, Rd32(0x017945CC) | 1u);
+#endif
+}
+
 // The main loop's wait for the render thread (thiscall, no arguments).
 void f_008A1860(Ctx& c) {
   MainLoopWaitRender(c);
@@ -155,7 +178,10 @@ void f_008A1860(Ctx& c) {
     // PRINT_HELP passes this HUD object to 008ABA20, which copies the
     // current help text into its first 600 wide characters.
     const bool save = in_game && touch::SavePrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
-    bool in_vehicle = false, menu = false;
+    // 004BF967 sets the phone flag, 00491FBE clears it. 00492880
+    // checks it before drawing the phone, including incoming calls.
+    const bool phone = in_game && Rd8(0x01792CB5);
+    bool in_vehicle = false, menu = Rd8(0x010FC63F) != 0, call = false;
     if (in_game) {
       c.esp -= kSize;
       const uint32_t base = uint32_t(c.esp) & ~0xFu;
@@ -164,7 +190,8 @@ void f_008A1860(Ctx& c) {
           Native(c, base, CONVERT_INT_TO_PLAYERINDEX, {Native(c, base, GET_PLAYER_ID, {})});
       Native(c, base, GET_PLAYER_CHAR, {player, base + kOut});
       in_vehicle = (Native(c, base, IS_CHAR_IN_ANY_CAR, {Rd32(base + kOut)}) & 0xFF) != 0;
-      menu = (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
+      menu |= (Native(c, base, IS_PAUSE_MENU_ACTIVE, {}) & 0xFF) != 0;
+      if (phone && !menu) call = (Native(c, base, IS_MOBILE_PHONE_CALL_ONGOING, {}) & 255) != 0;
     }
     c.eax = eax;
     c.ebx = ebx;
@@ -172,7 +199,7 @@ void f_008A1860(Ctx& c) {
     c.edi = edi;
     c.ebp = ebp;
     c.esp = esp;
-    ::GtaivTouchContext(in_game, in_vehicle, menu, weapon, save);
+    ::GtaivTouchContext(in_game, in_vehicle, menu, weapon, save, phone, call);
   }
 #endif
   const Scene& s = Config();

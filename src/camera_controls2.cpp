@@ -128,7 +128,11 @@ struct Run {
 // Sprint as taps (the default model): a press adds to the sprint energy
 // only on the frame it starts (cmp al, 7F on the frame before; ja). With
 // the option each frame it is held does, so holding the key sprints.
-void hook_009989A7(Ctx& c) { CmpFlags<1>(c, AlwaysRun() ? 0 : uint8_t(c.eax), 0x7F); }
+void hook_009989A7(Ctx& c) {
+  // With the default "tap" preference the outer stick must keep supplying
+  // sprint energy. Never change the stored preference or a real pad's input.
+  CmpFlags<1>(c, (AlwaysRun() || touch::running.load()) ? 0 : uint8_t(c.eax), 0x7F);
+}
 
 // Energy over its threshold (comiss xmm0, 1.0; above: sprint). With the
 // option and the held setting, a press shorter than the tap time does
@@ -172,7 +176,7 @@ void hook_00998C73(Ctx& c) {
 // read): cmp byte [00F4AE72], 0 in the sprint and in two network-game
 // paths; 0 with the option.
 namespace {
-uint8_t NoSprintIndoors() { return AlwaysRun() ? 0 : Rd8(0x00F4AE72); }
+uint8_t NoSprintIndoors() { return AlwaysRun() || touch::running.load() ? 0 : Rd8(0x00F4AE72); }
 }  // namespace
 void hook_00998938(Ctx& c) { CmpFlags<1>(c, NoSprintIndoors(), 0); }
 void hook_00A5C14B(Ctx& c) { CmpFlags<1>(c, NoSprintIndoors(), 0); }

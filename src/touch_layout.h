@@ -9,7 +9,7 @@ enum Layout { Foot, Vehicle, Menu, Phone };
 enum Action {
   Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
   Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
-  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, Count
+  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, Count
 };
 
 // Use the old overlay's diameter scale. Coordinates are in the usable
@@ -22,6 +22,8 @@ struct Button {
 constexpr Button pauseButton{Pause, 130, 1920, 60, "pause.fill", "Menu", "Меню", ""};
 constexpr Button phoneButton{Call, 2602, 1920, 70, "phone.fill", "Phone", "Телефон", "↑"};
 constexpr Button navButton{Nav, 340, 1920, 64, "dpad.fill", "D-pad", "Кнопки", ""};
+constexpr Button moreButton{More, 340, 1920, 64, "ellipsis", "More", "Ещё", ""};
+constexpr Button fallback{Nav, 340, 1590, 64, "dpad.fill", "D-pad", "Кнопки", ""};
 constexpr Button foot[] = {
     {Attack, 2480, 480, 135, "scope", "Fire", "Огонь", "RT"},
     {Aim, 2180, 340, 115, "viewfinder", "Aim", "Прицел", "LT"},
@@ -34,7 +36,7 @@ constexpr Button foot[] = {
     {Crouch, 1930, 185, 75, "figure.cooldown", "Crouch", "Присесть", "LS"},
     {WeaponCycle, 2355, 1910, 80, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
     {RawTrigger, 1660, 170, 70, "circle.inset.filled", "Trigger", "Курок", "RT"},
-    pauseButton, phoneButton, navButton};
+    pauseButton, phoneButton, moreButton, fallback};
 constexpr Button vehicle[] = {
     {Gas, 2495, 332, 150, "chevron.up.2", "Gas", "Газ", "RT"},
     {Brake, 2130, 243, 130, "chevron.down.2", "Brake", "Тормоз", "LT"},
@@ -48,7 +50,7 @@ constexpr Button vehicle[] = {
     {SteerLeft, 650, 240, 116, "chevron.left", "Left", "Влево", ""},
     {SteerRight, 955, 240, 116, "chevron.right", "Right", "Вправо", ""},
     {Jump, 955, 565, 76, "lightbulb.fill", "Lights", "Фары", "X"},
-    pauseButton, phoneButton, navButton};
+    pauseButton, phoneButton, moreButton, fallback};
 constexpr Button menu[] = {
     {Up, 430, 755, 92, "chevron.up", "Up", "Вверх", ""},
     {Down, 430, 243, 92, "chevron.down", "Down", "Вниз", ""},
@@ -59,11 +61,17 @@ constexpr Button menu[] = {
     {Prev, 1030, 166, 75, "chevron.backward.2", "Prev", "Назад", "LB"},
     {Next, 1660, 166, 75, "chevron.forward.2", "Next", "Далее", "RB"},
     {Use, 2480, 725, 90, "hand.tap.fill", "Action", "Выбор", "Y"},
-    {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, pauseButton};
+    {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, pauseButton, navButton};
 constexpr Button phone[] = {
-    menu[0], menu[1], menu[2], menu[3], menu[4], menu[5],
-    {Close, 2602, 1920, 70, "phone.down.fill", "Close", "Закрыть", ""}, pauseButton,
-    {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""}};
+    {Up, 1366, 911, 85, "chevron.up", "Up", "Вверх", ""},
+    {Down, 1366, 455, 85, "chevron.down", "Down", "Вниз", ""},
+    {Left, 1130, 683, 85, "chevron.left", "Left", "Влево", ""},
+    {Right, 1602, 683, 85, "chevron.right", "Right", "Вправо", ""},
+    {Accept, 1226, 179, 110, "phone.fill", "OK", "Выбор", ""},
+    {Cancel, 1506, 179, 110, "phone.down.fill", "Back", "Назад", ""},
+    {Close, 1780, 179, 90, "xmark", "Close", "Закрыть", ""},
+    {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""},
+    {More, 560, 1920, 64, "dpad.fill", "Keys", "Кнопки", ""}, pauseButton};
 
 inline std::span<const Button> Buttons(Layout mode) {
   switch (mode) {

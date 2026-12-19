@@ -354,6 +354,19 @@ inline const Fix& ExtraAt(NSInteger row) {
   return kFixes[0];
 }
 
+// The touchscreen uses the same three switches as the desktop but has
+// different gestures and defaults. Apple TV keeps the shared list above.
+inline NSArray<NSArray<NSString*>*>* TouchExtras() {
+  return @[
+    @[@"Touch auto-aim (on foot, single player)", @"AutoAim"],
+    @[@"Auto-switch on kill while aiming", @"AutoSwitchOnKill"],
+    @[@"Manual target switching (swipe the aim button)", @"ManualTargetSwitch"]
+  ];
+}
+inline void RegisterTouchDefaults(NSUserDefaults* d) {
+  for (NSArray* row in TouchExtras()) [d registerDefaults:@{row[1] : @YES}];
+}
+
 // Whether a file is in a game folder (`rel` below it, with backslashes, as
 // episode_files.h asks), names without case, as the game finds its files.
 // The folder itself only: not the mods or the update folder.

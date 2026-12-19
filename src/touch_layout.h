@@ -1,0 +1,82 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <span>
+
+namespace touch {
+enum Layout { Foot, Vehicle, Menu, Phone };
+enum Action {
+  Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
+  Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
+  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, Count
+};
+
+// Use the old overlay's diameter scale. Coordinates are in the usable
+// landscape area, measured from bottom left. Keep the radar unobstructed.
+struct Button {
+  Action action;
+  int x, y, size;
+  const char *symbol, *en, *ru, *pad;
+};
+constexpr Button pauseButton{Pause, 130, 1920, 60, "pause.fill", "Menu", "Меню", ""};
+constexpr Button phoneButton{Call, 2602, 1920, 70, "phone.fill", "Phone", "Телефон", "↑"};
+constexpr Button navButton{Nav, 340, 1920, 64, "dpad.fill", "D-pad", "Кнопки", ""};
+constexpr Button foot[] = {
+    {Attack, 2480, 480, 135, "scope", "Fire", "Огонь", "RT"},
+    {Aim, 2180, 340, 115, "viewfinder", "Aim", "Прицел", "LT"},
+    {Sprint, 2540, 166, 115, "figure.run", "Run", "Бег", "A"},
+    {Jump, 2170, 645, 95, "figure.jumprope", "Jump", "Прыжок", "X"},
+    {Use, 2430, 825, 108, "hand.tap.fill", "Action", "Действие", "Y"},
+    {Pickup, 2120, 910, 86, "hand.raised.fill", "Pick up", "Взять", "LB"},
+    {Cover, 2610, 1070, 85, "shield.fill", "Cover", "Укрытие", "RB"},
+    {Reload, 1920, 527, 85, "arrow.clockwise", "Reload", "Зарядить", "B"},
+    {Crouch, 1930, 185, 75, "figure.cooldown", "Crouch", "Присесть", "LS"},
+    {WeaponCycle, 2355, 1910, 80, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
+    {RawTrigger, 1660, 170, 70, "circle.inset.filled", "Trigger", "Курок", "RT"},
+    pauseButton, phoneButton, navButton};
+constexpr Button vehicle[] = {
+    {Gas, 2495, 332, 150, "chevron.up.2", "Gas", "Газ", "RT"},
+    {Brake, 2130, 243, 130, "chevron.down.2", "Brake", "Тормоз", "LT"},
+    {Handbrake, 2180, 615, 105, "parkingsign.circle", "Handbrake", "Ручник", "RB"},
+    {Use, 2500, 769, 95, "rectangle.portrait.and.arrow.right", "Exit", "Выйти", "Y"},
+    {Horn, 695, 570, 80, "speaker.wave.2.fill", "Horn", "Гудок", "LS"},
+    {Radio, 2355, 1910, 80, "radio.fill", "Radio", "Радио", "↔"},
+    {LookBack, 1850, 166, 75, "arrow.uturn.backward", "Look back", "Назад", "RS"},
+    {Camera, 2602, 1660, 70, "video.fill", "Camera", "Камера", "⧉"},
+    {DriveBy, 1880, 478, 85, "scope", "Fire", "Огонь", "LB"},
+    {SteerLeft, 650, 240, 116, "chevron.left", "Left", "Влево", ""},
+    {SteerRight, 955, 240, 116, "chevron.right", "Right", "Вправо", ""},
+    {Jump, 955, 565, 76, "lightbulb.fill", "Lights", "Фары", "X"},
+    pauseButton, phoneButton, navButton};
+constexpr Button menu[] = {
+    {Up, 430, 755, 92, "chevron.up", "Up", "Вверх", ""},
+    {Down, 430, 243, 92, "chevron.down", "Down", "Вниз", ""},
+    {Left, 180, 500, 92, "chevron.left", "Left", "Влево", ""},
+    {Right, 680, 500, 92, "chevron.right", "Right", "Вправо", ""},
+    {Accept, 2480, 380, 135, "checkmark", "OK", "Да", "A"},
+    {Cancel, 2140, 265, 115, "xmark", "Back", "Назад", "B"},
+    {Prev, 1030, 166, 75, "chevron.backward.2", "Prev", "Назад", "LB"},
+    {Next, 1660, 166, 75, "chevron.forward.2", "Next", "Далее", "RB"},
+    {Use, 2480, 725, 90, "hand.tap.fill", "Action", "Выбор", "Y"},
+    {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, pauseButton};
+constexpr Button phone[] = {
+    menu[0], menu[1], menu[2], menu[3], menu[4], menu[5],
+    {Close, 2602, 1920, 70, "phone.down.fill", "Close", "Закрыть", ""}, pauseButton,
+    {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""}};
+
+inline std::span<const Button> Buttons(Layout mode) {
+  switch (mode) {
+    case Foot: return foot;
+    case Vehicle: return vehicle;
+    case Phone: return phone;
+    default: return menu;
+  }
+}
+struct Position { double x, y, radius; };
+inline Position Place(const Button& b, double width, double height) {
+  const double r = std::max(22., b.size * std::min(width / 2732., height / 2048.));
+  return {std::clamp(b.x * width / 2732., r, width - r),
+          std::clamp((2048 - b.y) * height / 2048., r, height - r), r};
+}
+}  // namespace touch

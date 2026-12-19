@@ -9,6 +9,7 @@ int main() {
     NSString* suite = [@"launcher-mobile-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
     RegisterMobileDefaults(d, true);
+    check(![d boolForKey:@"AutoAim"],"TV keeps native gamepad aim");
     check([d integerForKey:kTvResolutionKey] == 2,"TV keeps 1080p default");
     check([d integerForKey:kTvFrameLimitKey] == 3,"TV keeps uncapped default");
     check([d integerForKey:kAntiAliasingKey] == 1,"TV keeps SMAA");
@@ -98,6 +99,19 @@ int main() {
     [@"ready\n" writeToFile:status atomically:YES encoding:NSUTF8StringEncoding error:nil];
     check(!MobileTransferInProgress(install),"completed transfer allows Play");
     [NSFileManager.defaultManager removeItemAtPath:install error:nil];
+    // NSRegistrationDomain is shared by all suites in a process. Switch
+    // from the TV defaults to the touch defaults after the TV assertions.
+    check(TouchExtras().count == 3,"three touch aim options");
+    NSUserDefaults* ipad = [[NSUserDefaults alloc] initWithSuiteName:[suite stringByAppendingString:@"-touch"]];
+    RegisterMobileDefaults(ipad, false);
+    for (NSArray* row in TouchExtras()) check([ipad boolForKey:row[1]], "iPad touch settings on");
+    ApplyOptions(ipad);
+    for (const char* key : {"GTAIV_AUTO_AIM","GTAIV_AUTO_SWITCH_ON_KILL","GTAIV_MANUAL_TARGET_SWITCH"})
+      check(getenv(key) && std::strcmp(getenv(key),"1") == 0,key);
+    [ipad setBool:NO forKey:@"ManualTargetSwitch"];
+    RegisterMobileDefaults(ipad, false);
+    check(![ipad boolForKey:@"ManualTargetSwitch"],"preserve explicit switch preference");
+    [ipad removePersistentDomainForName:[suite stringByAppendingString:@"-touch"]];
     return failures ? 1 : 0;
   }
 }

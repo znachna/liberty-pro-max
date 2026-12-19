@@ -28,6 +28,7 @@
 #include "runtime/hle/input_state.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
+#include "touch_controls.h"
 
 namespace recomp::gen {
 
@@ -298,7 +299,7 @@ void hook_004A8DCA(Ctx& c) { c.ecx = SniperFlags(Rd32(c.ebx + 0x20)); }
 void hook_00A60463(Ctx& c) { WantsToAim(c); }
 void hook_00A607AC(Ctx& c) { WantsToAim(c); }
 
-// ---- Keyboard and mouse lock-on ----------------------------------------
+// ---- Keyboard, mouse and touchscreen lock-on --------------------------
 // Restrict the override to the player's own on-foot aim decision. No
 // changes to the pad, key bindings, fire button, or saved Auto Aiming flag.
 void f_00A60260_lifted(Ctx& c);
@@ -309,6 +310,7 @@ constexpr uint32_t kTrigger = 0x26F8;
 constexpr uint32_t kKeyboardAim = 0x2C08;
 constexpr uint32_t kTarget = 0x3A8;
 struct AimDecision {
+  bool touchscreen = false;
   bool active = false;
   bool automatic = false;
   bool manual = false;
@@ -318,10 +320,10 @@ struct AimDecision {
 };
 thread_local AimDecision aimDecision;
 
-bool KeyboardAimHeld(const Ctx& c) {
+bool AssistedAimHeld(const Ctx& c) {
   static const bool enabled = OptionOn("GTAIV_AUTO_AIM", false);
   static const bool lan = OptionOn("GTAIV_NET_LAN", false);
-  if (!enabled || lan) return false;
+  if (lan || (!enabled && !touch::aiming.load())) return false;
   // 00A624A9..BD puts the result of ped->GetPad in ESI, ped on the
   // stack. 0086A110 returns the dummy pad when controls are disabled.
   if (Rd32(c.esp) != 0x00A624C2 || c.esi != 0x011D8EA8) return false;
@@ -330,15 +332,20 @@ bool KeyboardAimHeld(const Ctx& c) {
   const uint32_t pad = c.esi;
   // The network flag at the start of 006C1A10, controller state as at
   // 00B4D3D0, and keyboard aim as decoded by 00A5DEDA.
-  if (Rd8(0x018CB4D5) || Rd8(pad + 0x328C) || (Rd8(ped + 0x26C) & 4)) return false;
+  if (Rd8(0x018CB4D5) || (Rd8(ped + 0x26C) & 4)) return false;
   // Leave melee, sniper rifles, heavy and thrown weapons alone.
-  const uint32_t slot = Rd32(ped + 0x2C8);
+  if (touch::Classify(Rd32(ped + 0x2C8)) != touch::Weapon::Gun) return false;
+  if (touch::aiming.load() && (Rd8(pad + kTrigger + 6) ^ Rd8(pad + kTrigger + 4)) > 0x7F) {
+    aimDecision.touchscreen = true;
+    return enabled;
+  }
   const uint32_t aim = pad + kKeyboardAim;
-  return slot >= 2 && slot <= 5 && (Rd8(aim + 6) ^ Rd8(aim + 4)) > 0x7F;
+  return enabled && !Rd8(pad + 0x328C) && (Rd8(aim + 6) ^ Rd8(aim + 4)) > 0x7F;
 }
 
 void AutoAimSetting(Ctx& c) {
-  CmpFlags<4>(c, aimDecision.active ? 1u : Rd32(0x010FC0D8), 0);
+  const uint32_t setting = aimDecision.touchscreen ? 0 : Rd32(0x010FC0D8);
+  CmpFlags<4>(c, aimDecision.active ? 1u : setting, 0);
 }
 
 // Same entity type guard and dying/dead test as 00A5B618 and 004ACE70.
@@ -359,7 +366,7 @@ void SwitchDirection(Ctx& c, int direction) {
   if (aimDecision.manual && !aimDecision.switched) {
     if (aimDecision.arrow) {
       take = aimDecision.arrow == direction;
-    } else if (uint8_t(c.eax)) {
+    } else if (!aimDecision.touchscreen && uint8_t(c.eax)) {
       const uint32_t now = Rd32(kClockMs);
       take = !scrolled || now - lastScroll >= 160;
       lastScroll = now;
@@ -376,12 +383,14 @@ void f_00A60260(Ctx& c) {
   static const bool manual = OptionOn("GTAIV_MANUAL_TARGET_SWITCH", false);
   const AimDecision outer = aimDecision;
   aimDecision = {};
-  if (KeyboardAimHeld(c)) {
+  if (AssistedAimHeld(c)) {
     aimDecision.active = true;
     aimDecision.automatic = automatic;
     aimDecision.manual = manual;
   }
-  if (manual && Rd32(c.esp) == 0x00A624C2) {
+  if (aimDecision.touchscreen) {
+    aimDecision.arrow = touch::switchTarget.exchange(0);
+  } else if (manual && Rd32(c.esp) == 0x00A624C2) {
     static thread_local unsigned held = 0;
     const unsigned keys = unsigned(g_key_down[0x25].load(std::memory_order_relaxed) != 0) |
                           (unsigned(g_key_down[0x27].load(std::memory_order_relaxed) != 0) << 1);
@@ -402,7 +411,9 @@ void f_00A5B190(Ctx& c) {
 
 // LEA ECX,[EBP+26F8]. Let the game's existing threshold / button history
 // logic decide when this is a new press rather than repeating every frame.
-void hook_00A5B2F9(Ctx& c) { c.ecx = c.ebp + (aimDecision.active ? kKeyboardAim : kTrigger); }
+void hook_00A5B2F9(Ctx& c) {
+  c.ecx = c.ebp + (aimDecision.active && !aimDecision.touchscreen ? kKeyboardAim : kTrigger);
+}
 
 // CMP [ESI+3A8],0. Use the game's own release path so it removes its
 // target reference correctly. Keep the caller's registers intact.

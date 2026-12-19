@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include "runtime/hle/input_state.h"
 #include "runtime/runtime.h"
+#include "touch_controls.h"
 
 namespace recomp::gen {
 void f_00A60260(Ctx&);
@@ -41,7 +42,7 @@ void f_00A60260_lifted(Ctx& c) {
   f_00A5B190(c);
   CHECK(c.eax == unsigned(expected));
   hook_00A5B2F9(c);
-  CHECK(c.ecx == c.ebp + (expected ? 0x2C08 : 0x26F8));
+  CHECK(c.ecx == c.ebp + (expected && !touch::aiming ? 0x2C08 : 0x26F8));
   for (auto cmp : {hook_00996E15, hook_0099A9A9, hook_00A5B51C}) {
     cmp(c);
     CHECK(bool(c.eflags & 0x40) == !(expected || Rd32(0x010FC0D8)));
@@ -170,6 +171,40 @@ int main(int argc, char** argv) {
   check(false);
   Wr8(pad + 0x2C0E, 0xA5);
   Wr8(pad + 0x328C, 1);  // gamepad
+  check(false);
+  Wr8(pad + 0x26FE, 255);
+  check(false);  // full trigger on real controller
+  touch::aiming = true;
+  Wr8(pad + 0x26FE, 0);
+  check(false);  // touch hasn't reached the pad yet
+  Wr8(pad + 0x26FE, 255);
+  for (unsigned slot = 0; slot < 10; ++slot) {
+    Wr32(ped + 0x2C8, slot);
+    check(slot >= 2 && slot <= 5);
+  }
+  Wr32(ped + 0x2C8, 2);
+  for (int sign : {-1, 1}) {
+    touch::switchTarget = sign;
+    check(true);
+    CHECK(direction == sign * step);
+    check(true);
+    CHECK(!direction);
+  }
+  Wr32(target + 0xA84, 2);
+  const unsigned old = releases;
+  check(true);
+  check(true);
+  CHECK(releases == old + unsigned(enabled && automatic));
+  Wr8(ped + 0x26C, 4);
+  check(false);
+  Wr8(ped + 0x26C, 0);
+  Wr8(0x018CB4D5, 1);
+  check(false);
+  Wr8(0x018CB4D5, 0);
+  touch::aiming = false;
+  touch::switchTarget = 0;
+  Wr8(pad + 0x26FE, 0);
+  Wr32(target + 0xA84, 0);
   check(false);
   Wr8(pad + 0x328C, 0);
   Wr8(ped + 0x26C, 4);  // driving

@@ -18,6 +18,7 @@
 #include "launcher_options.h"
 #if !TARGET_OS_TV
 #include "launcher_shader_preparation.h"
+void GtaivEditTouchLayout(UIViewController* presenter);
 #endif
 
 namespace {
@@ -225,7 +226,9 @@ typedef NS_ENUM(NSInteger, LpmSection) { kGame, kExtrasSection, kGraphics, kFixe
 // Game: (title, key) rows; switches except for the language menu.
 static NSArray* GameRows() {
   return @[
-    @[ @"Touch controls (hidden with a controller)", kTouchKey ], @[ @"Continue from the last save", kContinueKey ], @[ @"Skip the start screens", kSkipIntroKey ],
+    @[ @"Touch controls (hidden with a controller)", kTouchKey ],
+    @[ @"Edit touch layout", @"EditTouchLayout" ],
+    @[ @"Continue from the last save", kContinueKey ], @[ @"Skip the start screens", kSkipIntroKey ],
     @[ @"Language", kGameLanguageKey ],
     @[ @"Mods", kModsKey ], @[ @"Fast loading", kFastLoadingKey ],
     @[ @"Stun punch on anyone", kStunPunchKey ], @[ @"Executions on anyone", kExecutionsKey ]
@@ -252,7 +255,7 @@ static NSArray* GraphicsRows() {
 - (NSInteger)tableView:(UITableView*)t numberOfRowsInSection:(NSInteger)s {
   switch (s) {
     case kGame: return GameRows().count + (!TARGET_OS_TV ? 1 : 0);
-    case kExtrasSection: return ExtraCount() + 1;  // the last row opens the list
+    case kExtrasSection: return TouchExtras().count + ExtraCount() + 1;
     case kGraphics: return GraphicsRows().count;
     case kFixesSection: return ShownFixCount();
     default: return std::size(kShaderChoices);
@@ -280,7 +283,7 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
   cell.selectionStyle = UITableViewCellSelectionStyleNone;
   cell.backgroundColor = [UIColor colorWithWhite:0.11 alpha:1];
   cell.textLabel.numberOfLines = 0;
-  if (ip.section == kExtrasSection && ip.row == ExtraCount()) {
+  if (ip.section == kExtrasSection && ip.row == NSInteger(TouchExtras().count) + ExtraCount()) {
     cell.textLabel.text = @"Achievements";
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -292,6 +295,11 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
       NSArray* row = GameRows()[ip.row];
       cell.textLabel.text = row[0];
       key = row[1];
+      if ([key isEqualToString:@"EditTouchLayout"]) {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
+      }
       if ([key isEqualToString:kGameLanguageKey]) {
         const NSInteger selected = LauncherLanguageIndex(_d);
         NSArray<NSString*>* titles = LauncherLanguageTitles();
@@ -324,8 +332,12 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
         cell.accessoryView = button;
         return cell;
       }
+    } else if (ip.section == kExtrasSection && ip.row < NSInteger(TouchExtras().count)) {
+      NSArray* row = TouchExtras()[ip.row];
+      cell.textLabel.text = row[0];
+      key = row[1];
     } else {
-      const Fix& f = ip.section == kExtrasSection ? ExtraAt(ip.row) : ShownFix(ip.row);
+      const Fix& f = ip.section == kExtrasSection ? ExtraAt(ip.row - TouchExtras().count) : ShownFix(ip.row);
       if ([f.key isEqualToString:@"SaveSync"] && LocalSavesOnly()) {
         cell.textLabel.text = @"Local saves only (Personal Team)";
         cell.accessoryView = nil;
@@ -337,6 +349,8 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
     }
     UISwitch* sw = [UISwitch new];
     sw.on = [_d boolForKey:key];
+    if ([key isEqual:@"AutoSwitchOnKill"] || [key isEqual:@"ManualTargetSwitch"])
+      sw.enabled = [_d boolForKey:@"AutoAim"];
     sw.accessibilityIdentifier = key;
     [sw addTarget:self action:@selector(switched:) forControlEvents:UIControlEventValueChanged];
     cell.accessoryView = sw;
@@ -373,6 +387,8 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 
 - (void)switched:(UISwitch*)sw {
   [_d setBool:sw.on forKey:sw.accessibilityIdentifier];
+  if ([sw.accessibilityIdentifier isEqual:@"AutoAim"])
+    [self.table reloadSections:[NSIndexSet indexSetWithIndex:kExtrasSection] withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)segmented:(UISegmentedControl*)seg {
@@ -407,7 +423,12 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 }
 - (void)tableView:(UITableView*)table didSelectRowAtIndexPath:(NSIndexPath*)ip {
   [table deselectRowAtIndexPath:ip animated:YES];
-  if (ip.section == kExtrasSection && ip.row == ExtraCount()) {
+  if (ip.section == kGame && ip.row < NSInteger(GameRows().count) &&
+      [GameRows()[ip.row][1] isEqual:@"EditTouchLayout"]) {
+    GtaivEditTouchLayout(self);
+    return;
+  }
+  if (ip.section == kExtrasSection && ip.row == NSInteger(TouchExtras().count) + ExtraCount()) {
     LpmAchievements* list = [LpmAchievements new];
     list.modalPresentationStyle = UIModalPresentationPageSheet;
     [self presentViewController:list animated:YES completion:nil];
@@ -655,6 +676,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     // device's screen) at 60, SMAA (TAA costs the GPU
     // time a 60 fps frame lacks here), the rest as on the Mac.
     [d registerDefaults:@{kIosResolutionKey : @1, kIosFrameLimitKey : @0}];
+    RegisterTouchDefaults(d);
     if (![d objectForKey:@"IosDefaultsV1"]) {
       [d setInteger:1 forKey:kAntiAliasingKey];
       [d setBool:NO forKey:kHudKey];

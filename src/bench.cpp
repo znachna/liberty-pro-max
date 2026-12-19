@@ -31,7 +31,8 @@
 #include <TargetConditionals.h>
 #endif
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
-void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu);  // touch_ios.mm
+#include "touch_controls.h"
+void GtaivTouchContext(bool in_game, bool in_vehicle, bool menu, touch::Weapon weapon, bool save);
 #endif
 
 namespace recomp::gen {
@@ -143,12 +144,17 @@ void f_008A1860(Ctx& c) {
   GtaivAchievementVehicleFrame(c);
   GtaivNowPlayingFrame(c);
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
-  // The touch controls' layout, a few times a second.
+  // Refresh the action button soon after a weapon switch or leaving a car.
   static uint32_t touch_frames = 0;
-  if (++touch_frames % 10 == 0) {
+  if (++touch_frames % 3 == 0) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
-    const bool in_game = CallGuest(c, kFindPlayerPed, {}) != 0;
+    const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
+    const bool in_game = player_ped != 0;
+    const auto weapon = in_game ? touch::Classify(Rd32(player_ped + 0x2C8)) : touch::Weapon::Other;
+    // PRINT_HELP passes this HUD object to 008ABA20, which copies the
+    // current help text into its first 600 wide characters.
+    const bool save = in_game && touch::SavePrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
     bool in_vehicle = false, menu = false;
     if (in_game) {
       c.esp -= kSize;
@@ -166,7 +172,7 @@ void f_008A1860(Ctx& c) {
     c.edi = edi;
     c.ebp = ebp;
     c.esp = esp;
-    ::GtaivTouchContext(in_game, in_vehicle, menu);
+    ::GtaivTouchContext(in_game, in_vehicle, menu, weapon, save);
   }
 #endif
   const Scene& s = Config();

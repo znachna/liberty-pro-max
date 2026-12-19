@@ -77,7 +77,10 @@ inline void RegisterMobileDefaults(NSUserDefaults* d, bool tv) {
   if (tv) {
     [d registerDefaults:TvDefaults()];
     [d registerDefaults:@{kTvResolutionKey:@2,kTvFrameLimitKey:@3}];
-  } else [d registerDefaults:@{kIosResolutionKey:@1,kIosFrameLimitKey:@0}];
+  } else {
+    [d registerDefaults:@{kIosResolutionKey:@1,kIosFrameLimitKey:@0}];
+    RegisterTouchDefaults(d);
+  }
 }
 inline int MobileFrameLimit(NSInteger choice, int refresh) {
   switch (std::clamp<NSInteger>(choice,0,3)) {

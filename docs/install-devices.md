@@ -61,6 +61,30 @@ uploading it. If files are missing, rerun the full command above.
 Deleting the app can remove local saves. Back them up in Files before
 deleting the app or changing teams.
 
+### iPad touch controls
+
+Open **Game → Edit touch layout** in the launcher. Choose On foot, Drive,
+Menu or Phone, drag the buttons and tap Done. Reset restores the selected
+layout. Cancel discards the edits. Connecting a controller hides the overlay.
+
+- Drag on the left to move. Push to the edge to run. Drag on the right or
+  drag Fire while shooting to turn the camera. Use the two arrows to steer
+  while driving, or drag the left stick for finer turns.
+- Match the small letters to the prompts in the game. Use **Action (Y)**
+  at a bed or to enter a car. **Pick up (LB)** handles other interactions.
+  **D-pad** brings up directional buttons and OK/Back. Tap **Play** to
+  return. Phone opens those buttons with a call control.
+- With fists selected, tap **Punch** or **Kick** to target and strike.
+  Hold to repeat. **Aim** keeps a fighting stance and A dodges.
+- With a gun, tap **Aim** to toggle aim or hold for temporary aim.
+  Swipe on Aim to cycle targets. Fire alone can also aim for you.
+  **Trigger (RT)** always sends the raw trigger for scripted activities.
+  Tap Weapon to cycle forward or swipe left to cycle back.
+- **Extras** contains Touch auto-aim, Auto-switch on kill and Manual
+  target switching. All three default to on. Assistance applies on foot
+  in single player with ordinary firearms. The game chooses eligible
+  targets. Scoped, heavy and thrown weapons retain their usual handling.
+
 ## iPhone (experimental)
 
 The same, with the iPhone connected instead (with both connected,

@@ -69,8 +69,18 @@ inline Layout PlayMode(const Context& c,bool roles) {
   if (c.layout==Menu) return Menu;
   return Foot;
 }
+inline bool SharedCamera(Layout l) { return Riding(l); }
+inline constexpr double rearDelay=.28, exitDelay=.45, radioDelay=.38;
+inline bool RearView(double duration) { return duration>=rearDelay; }
+inline Action RadioStep(double dx) { return dx < -22 ? Left : Right; }
+inline Action WeaponAction(Layout l,uint32_t hud) {
+  if (!(hud&CanAct) || (hud&Disabled)) return Count;
+  if (l==Foot && (hud&Weapons)) return WeaponCycle;
+  if ((Chasing(l) || l==Vehicle || l==Transit) && (hud&CarWeapons)) return VehicleWeapon;
+  return Count;
+}
 inline bool GuardExit(Layout mode,uint32_t flags) {
-  return mode==Pilot || ((Chasing(mode)||mode==Transit) && (flags&Fast));
+  return mode==Pilot || (Riding(mode) && (flags&Fast));
 }
 inline bool PhoneDriving(Layout l) { return l==Road || l==Bike; }
 inline bool KeepPedal(Action a) {
@@ -116,12 +126,13 @@ constexpr float pi=std::numbers::pi_v<float>;
 inline float Wrap(float a) { return std::remainder(a,2*pi); }
 inline float Bearing(float dx,float dy) { return std::atan2(dx,dy); }
 struct AimOrder {
-  enum Kind { Idle, Tap, View, Sector, Follow } kind=Idle;
+  enum Kind { Idle, Tap, View, Sector, Follow, Fire } kind=Idle;
   uint64_t serial=0;
   uint32_t vehicle=noHandle, target=noHandle;
   bool car=false;
   float angle=0,aspect=1;
   bool acquired=false;
+  bool fromFire=false;
   unsigned turningFrames=0;
   ScreenPoint point{};
 };
@@ -141,7 +152,16 @@ class Chase {
   void issue(AimOrder next={}) {
     std::lock_guard lock(m);
     next.serial=order.serial+1;
+    next.fromFire=next.kind==AimOrder::Fire;
     order=next;
+    result={};
+  }
+  void endFire() {
+    std::lock_guard lock(m);
+    if (!order.fromFire) return;
+    const auto serial=order.serial+1;
+    order={};
+    order.serial=serial;
     result={};
   }
   AimOrder read() { std::lock_guard lock(m); return order; }
@@ -164,8 +184,21 @@ struct ChasePick {
   float score=1e9f;
 };
 using Candidates=std::array<ChasePick,6>;
+// A touch drag already describes the requested camera speed. Map to
+// the usable stick range directly, with a neutral input on release.
+inline Stick Pan(double dx,double dy,double dt,double height,bool aiming,bool scope) {
+  const double length=std::hypot(dx,dy);
+  if (!(length>.08 && dt>0 && height>0)) return {};
+  const double speed=scope ? 1080. : aiming ? 680. : 415.;
+  const double fraction=std::clamp(length*756./(height*dt*speed),0.,1.);
+  const double gain=(.27+.73*std::sqrt(fraction))/length;
+  return {dx*gain,dy*gain};
+}
+inline bool AimAligned(float yaw,float pitch,bool visible,bool seen) {
+  return visible && seen && std::abs(yaw)<.075f && std::abs(pitch)<.08f;
+}
 inline double Correction(double error,double deadZone,double limit) {
   if (std::abs(error)<=deadZone) return 0;
-  return std::copysign(std::min(limit,.17+std::abs(error)*1.2),error);
+  return std::copysign(std::min(limit,.29+std::abs(error)*1.3),error);
 }
 } // namespace touch

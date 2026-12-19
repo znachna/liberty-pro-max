@@ -61,16 +61,14 @@ int main() {
       const auto kind=Classify(slot,type);
       CHECK(!Throwable(kind));
       if (slot>=2 && slot<=5) CHECK(kind==Weapon::Gun);
-      CHECK(Visible(Foot,WeaponCycle,false,true,false,false,false,
-                    CanAct|Equipment{kind,true}.buttons(false)));
+      CHECK(WeaponAction(Foot,CanAct|Equipment{kind,true}.buttons(false))==WeaponCycle);
     }
   }
   CHECK(Classify(9,objectType)==Weapon::Object && !Throwable(Classify(9,0)));
   CHECK(!Throwable(Classify(0,objectType)) && Throwable(Classify(8,4)));
   CHECK((!Equipment{Weapon::Object,true}.buttons(false)));
-  CHECK(Visible(Foot,WeaponCycle,false,false,false,false,false,CanAct|Equipment{Weapon::Melee,true}.buttons(false)));
-  CHECK(Visible(Vehicle,VehicleWeapon,false,false,false,false,false,
-                CanAct|Equipment{}.buttons(true)));
+  CHECK(WeaponAction(Foot,CanAct|Equipment{Weapon::Melee,true}.buttons(false))==WeaponCycle);
+  CHECK(WeaponAction(Vehicle,CanAct|Equipment{}.buttons(true))==VehicleWeapon);
   CHECK(PickupPrompt(u"Take ~INPUT_PICKUP~") && PickupPrompt(u"~PAD_LB~"));
   CHECK(!PickupPrompt(u"~PAD_Y~"));
   CHECK(ModelHash("CJ_PROC_BRICK")==ModelHash("cj_proc_brick"));
@@ -94,11 +92,11 @@ int main() {
     int count = 0;
     for (const auto& b : Buttons(l)) {
       count += Visible(l,b.action,false,false,false,false);
-      CHECK(Visible(l,b.action,true,false,false,false) == (b.action!=ScopeZoom));
+      CHECK(Visible(l,b.action,true,false,false,false) == (b.action!=ScopeZoom && b.action!=Cover));
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
-    if (l == Vehicle) CHECK(count == 15);
+    if (l == Vehicle) CHECK(count == 14);
     if (l == Phone) CHECK(count == 11);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
@@ -116,8 +114,32 @@ int main() {
   }
   CHECK(!Visible(Foot,Reload,false,true,true,false));
   CHECK(Visible(Foot,Reload,true,true,true,false));
-  for (auto a : {Use, Camera, VehicleWeapon, Horn, Gas, Brake, Handbrake, LookBack, DriveByLeft, DriveByRight})
+  for (auto a : {Use, Camera, Radio, Horn, Gas, Brake, Handbrake, DriveByLeft, DriveByRight})
     CHECK(Visible(Vehicle,a,false,false,false,false));
+  CHECK(!Visible(Foot,Cover,true,true,true,false,false,CanAct|PromptRB));
+  CHECK(!Visible(Foot,Cover,false,true,true,false,false,CanAct));
+  CHECK(!Visible(Foot,Cover,true,true,true,true,false,CanCover|CanAct));
+  CHECK(Visible(Foot,Cover,false,true,true,false,false,InCover));
+  CHECK(!RearView(.26) && RearView(.29));
+  CHECK(RadioStep(-30)==Left && RadioStep(0)==Right && RadioStep(40)==Right);
+  for (int i=0;i<LayoutCount;++i) {
+    const Layout mode=Layout(i);
+    for (auto b:Buttons(mode)) {
+      CHECK(b.action!=WeaponCycle && b.action!=VehicleWeapon && b.action!=LookBack);
+      if (b.action==Pause) CHECK((std::string_view(b.symbol)=="play.fill")==(mode==Menu));
+      if (b.action==DriveBy || b.action==FlightFire || b.action==AuxFire) CHECK(b.x<1366);
+      if (b.action==Attack) CHECK(b.x>1366);
+    }
+    if (Riding(mode)) {
+      CHECK(SharedCamera(mode) && Visible(mode,Radio,false,false,false,false));
+      CHECK(std::any_of(Buttons(mode).begin(),Buttons(mode).end(),[](Button b){ return b.action==Radio; }));
+    }
+  }
+  CHECK(Pan(0,0,.016,756,false,false).x==0);
+  CHECK(Pan(-2,0,.016,756,false,false).x<-.27);
+  CHECK(Pan(1,0,.016,756,true,true).x<Pan(1,0,.016,756,false,false).x);
+  CHECK(Pan(2,0,.016,756,false,false).x==Pan(4,0,.032,756,false,false).x);
+  CHECK(!AimAligned(0,0,true,false) && !AimAligned(0,0,false,true) && AimAligned(.01f,.02f,true,true));
   CHECK(Steer(0,1,.05) > .39 && Steer(0,1,.05) < .41);
   CHECK(Steer(.25,-1,.05)<0 && Steer(.25,0,.05)==0);
   CHECK(Steer(-.9,-1,.05)==-1 && Steer(.9,1,.05)==1);
@@ -188,6 +210,20 @@ int main() {
   CHECK(phone.sample(0)==Left);
   phone.push(Accept);
   CHECK(phone.sample(.10)==Count && phone.sample(.17)==Accept);
+  phone={};
+  phone.confirm(); phone.confirm();
+  CHECK(phone.sample(0)==Accept && phone.sample(.09)==Count && phone.sample(.15)==Accept);
+  phone.close(.18,1);
+  CHECK(phone.sample(.19)==Count && phone.sample(.24)==Cancel && phone.sample(.36)==Count);
+  phone.advance(.6,1,true,false);
+  CHECK(phone.sample(.6)==Count);
+  phone.advance(.62,2,true,false);
+  CHECK(phone.sample(.62)==Cancel);
+  phone.advance(.63,3,false,false);
+  CHECK(!phone.remaining && phone.sample(.8)==Count);
+  phone.close(1,3);
+  phone.advance(1.01,4,true,true);
+  CHECK(phone.sample(1.04)==Count && !phone.remaining);
   for (bool enabled : {false,true}) {
     Combat c;
     c.begin(0,Weapon::Melee,enabled,false);
@@ -273,9 +309,11 @@ int main() {
   for (auto mode:{Road,Bike,Boat,Passenger}) {
     CHECK(Visible(mode,TrackAim,false,true,false,false,false,GunReady));
     CHECK(!Visible(mode,TrackAim,true,true,false,false,false,GunReady|NoAssist));
-    CHECK(!Visible(mode,DriveByLeft,false,true,false,false,false,GunReady));
-    CHECK(Visible(mode,DriveByLeft,false,true,false,false,false,GunReady|SecondFire));
-    CHECK(Visible(mode,VehicleWeapon,false,false,false,false,false,CarWeapons));
+    CHECK(!Visible(mode,DriveByRight,false,true,false,false,false,GunReady));
+    CHECK(Visible(mode,DriveByRight,false,true,false,false,false,GunReady|SecondFire));
+    CHECK(WeaponAction(mode,CanAct|CarWeapons)==VehicleWeapon);
+    CHECK(WeaponAction(mode,CarWeapons)==Count);
+    CHECK(Visible(mode,DriveBy,false,true,false,false,false,GunReady));
   }
   FlightAxes f;
   f.move(.4,-1); CHECK(f.yaw==1 && f.lift==1);
@@ -291,7 +329,14 @@ int main() {
   pedal.move(key,Brake,true,true); CHECK(key==Brake && !pedal.sample(true));
   pedal.move(key,DriveBy,true,true); CHECK(!pedal.sample(true));
   Chase lock;
+  lock.issue(AimOrder{AimOrder::Fire});
+  auto automatic=lock.read();
+  lock.endFire();
+  lock.finish(automatic,Guide{true});
+  CHECK(!lock.guide().active && lock.read().kind==AimOrder::Idle);
   lock.issue(AimOrder{AimOrder::Tap});
+  lock.endFire();
+  CHECK(lock.read().kind==AimOrder::Tap);
   auto last=lock.read();
   lock.issue();
   lock.finish(last,Guide{true});

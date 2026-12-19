@@ -112,14 +112,37 @@ inline bool MessageHit(Point p) {
 // merge into one long press as they did on the virtual pad.
 struct PhoneKeys {
   std::deque<Action> pending;
-  double next = 0;
+  double next = 0, retryAt=0;
+  uint64_t closeFrame=0;
+  int remaining=0;
   Action key = Count;
+  void interrupt(double now) {
+    pending.clear();
+    remaining=0;
+    if (key!=Count) { key=Count; next=now+.055; }
+  }
+  void close(double now,uint64_t frame) {
+    interrupt(now);
+    push(Cancel);
+    closeFrame=frame;
+    remaining=5;
+    retryAt=now+.33;
+  }
+  void advance(double now,uint64_t frame,bool open,bool call) {
+    if (!remaining) return;
+    if (call || !open) { interrupt(now); return; }
+    if (now<retryAt || frame==closeFrame || key!=Count || !pending.empty()) return;
+    closeFrame=frame;
+    retryAt=now+.32;
+    --remaining;
+    push(Cancel);
+  }
   void push(Action a) {
-    if (pending.size() < 8) pending.push_back(a);
+    if (pending.size()<5) pending.push_back(a);
   }
   void confirm() {
     // Do not discard the last few rows of a quick swipe on confirmation.
-    if (pending.empty() || pending.back()!=Accept) pending.push_back(Accept);
+    if (pending.size()<8) pending.push_back(Accept);
   }
   void select(Action a) {
     pending.clear();
@@ -146,16 +169,17 @@ struct PhoneDrag {
   void step(double dx, double dy, PhoneKeys& keys) {
     x += dx;
     y += dy;
-    if (std::max(std::abs(x), std::abs(y)) < 29) return;
+    if (std::max(std::abs(x), std::abs(y))>7) moved=true;
+    if (std::max(std::abs(x), std::abs(y)) < 24) return;
     bool vertical = std::abs(y) >= std::abs(x);
     // Swiping a list upward reveals the next item. Horizontal swipes
     // select the neighbouring column on the phone keypad.
     double distance = vertical ? y : x;
-    int steps = std::min(4,int(std::abs(distance)/29));
+    int steps = std::min(3,int(std::abs(distance)/24));
     for (int i=0; i<steps; ++i)
       keys.push(vertical ? (distance < 0 ? Down : Up) : (distance < 0 ? Left : Right));
-    x = vertical ? 0 : std::fmod(distance,29.);
-    y = vertical ? std::fmod(distance,29.) : 0;
+    x = vertical ? 0 : std::fmod(distance,24.);
+    y = vertical ? std::fmod(distance,24.) : 0;
     moved = true;
   }
 };
@@ -167,6 +191,11 @@ inline bool RadarHit(Layout mode, double x, double y, double w, double h) {
          std::hypot(x-.083*w,y-.164*h) <= .107*h;
 }
 inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save, bool car = false, uint32_t hud = Weapons|CarWeapons|CanAct) {
+  // HUD gestures have no independent disc or editor position.
+  if (a==WeaponCycle || a==VehicleWeapon || a==LookBack) return false;
+  if (a==Radio && Riding(l)) return !(hud&Disabled);
+  if (a==Cover && l==Foot) return !(hud&Disabled) && !save &&
+      ((hud&InCover) || ((hud&CanAct) && (hud&CanCover)));
   if (a == Pause && l!=Menu) return !(hud & Radar);
   if (l==Scene) return a==Skip;
   if (hud&Disabled) return false;
@@ -174,22 +203,21 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (a==AuxFire && !(hud&Secondary)) return false;
   if (a==TrackAim && ((hud&NoAssist) || !CombatRole(l,hud))) return false;
   if (a==FlightFire && !(hud&ArmedPilot)) return false;
-  if (Chasing(l) && a==DriveByLeft && (!(hud&SecondFire) || !(hud&GunReady))) return false;
+  if (Chasing(l) && a==DriveByRight && (!(hud&SecondFire) || !(hud&GunReady))) return false;
   if (a == Pause || a == More || expanded) return true;
   if (l==DrivingPhone && KeepPedal(a)) return true;
   if (l==Swim) return a==Sprint || a==Jump || (a==Use && (car || (hud&PromptY))) || (a==Pickup && (hud&PromptLB));
   if (l==Activity) return a==Accept || a==Cancel || a==Use || a==Jump || a==Gas || a==Brake || a==Nav;
-  if (l==Transit) return a==Use || a==Accept || a==Cancel || (a>=Up && a<=Right) || a==VehicleWeapon;
+  if (l==Transit) return a==Use || a==Accept || a==Cancel || (a>=Up && a<=Right);
   if (l==Pilot) return a==TrackAim || a==AuxFire || a==Collective || a==Use || a==Camera || (a==FlightFire && (hud&ArmedPilot));
   if (Chasing(l)) {
-    if (a==DriveByLeft) return (hud&SecondFire) && (hud&GunReady);
+    if (a==DriveByRight) return (hud&SecondFire) && (hud&GunReady);
     if (a==TrackAim) return hud&GunReady;
     if (a==Accept) return hud&PromptA;
     if (a==Cancel) return hud&PromptB;
-    if (a==VehicleWeapon) return hud&CarWeapons;
     if (a==DriveBy) return (hud&(GunReady|PromptLB|ThrowReady)) || gun;
     if (a==Horn) return l!=Bike;
-    return a!=Nav && a!=Radio;
+    return a!=Nav;
   }
   if (PhoneView(l)) return a==Accept || a==Cancel || a==Close || a==Nav ||
                           a==Dial || (a>=Up && a<=Right);
@@ -197,18 +225,17 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (a == Call) return true;
   if (l == Vehicle)
     return a == Gas || a == Brake || a == SteerLeft || a == SteerRight || a == Handbrake ||
-           a == Use || a == Horn || a == LookBack || a == Camera ||
-           a == DriveByLeft || a == DriveByRight || (a == VehicleWeapon && (hud&CarWeapons));
+           a == Use || a == Horn || a == Camera ||
+           a == DriveByLeft || a == DriveByRight;
   if (save) return a == Use;
   if (a==Use && (hud&PromptY)) return true;
   if (a==Jump && (hud&PromptX)) return true;
   if (a==Reload && ((hud&PromptB) || (!gun && (hud&InFight)))) return true;
   if (a==Pickup && (hud&PromptLB)) return true;
-  if (a==Cover && (hud&PromptRB)) return true;
   if (!(hud&CanAct)) return a==Sprint && (hud&PromptA);
   if (a==ScopeZoom && (hud&Scope)) return aiming;
   return a==Attack || a==Sprint || (a==Use && car) ||
-         (a==WeaponCycle && (hud&Weapons)) || (a==Pickup && (hud&CanPick)) ||
-         (a==Aim && gun) || (a==Cover && (aiming || (hud&(CanCover|InCover))));
+         (a==Pickup && (hud&CanPick)) ||
+         (a==Aim && gun);
 }
 }  // namespace touch

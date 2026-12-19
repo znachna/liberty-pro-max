@@ -153,7 +153,7 @@ void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& f
     flags|=CopCar;
   if (ctx.weapon==Weapon::Thrown) flags|=ThrowReady;
   if (Float(TouchOut(c,base,0x16DD2D00,car))>3.f) flags|=Fast;
-  if (ctx.weapon==Weapon::Gun && (ctx.slot==2 || ctx.slot==4 || ctx.layout==Passenger)) flags|=GunReady;
+  if (ctx.weapon==Weapon::Gun && Chasing(ctx.layout)) flags|=GunReady;
   if (Rd8(0x018CB4D5)) flags|=NoAssist;
 }
 
@@ -178,11 +178,13 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
       if (other==ped || !uint8_t(Native(c,base,0x46531797,{other})) ||
           uint8_t(Native(c,base,0x6A6B4F18,{other})) ||
           uint8_t(Native(c,base,0x7D037B40,{other,ctx.vehicle}))) continue;
-      const bool seen=uint8_t(Native(c,base,0x1ADD68E8,{ped,other}));
-      // An off-screen threat can guide the camera, never fire by itself.
-      if ((g.visible && !seen) || (!g.visible && (request.acquired || request.turningFrames>=120))) continue;
-      g.aligned=g.visible && seen && std::abs(g.yaw)<.075f && std::abs(g.pitch)<.08f &&
-                uint8_t(Native(c,base,0x59471B11,{other}));
+      // 00B45F30 invokes a camera helper that faulted during rendering
+      // on iPad. The candidate already has a validated clip projection.
+      if (!g.visible && (request.fromFire || request.acquired || request.turningFrames>=120)) continue;
+      // Perception is not the same as projection. A missed perception
+      // check blocks the combined trigger, not a deliberate camera lock.
+      const bool seen=g.visible && uint8_t(Native(c,base,0x1ADD68E8,{ped,other}));
+      g.aligned=AimAligned(g.yaw,g.pitch,g.visible,seen);
       best=g;
       break;
     }
@@ -204,9 +206,24 @@ uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle) {
   // IS_PED_IN_COVER, then check solid scenery at torso height. Only
   // the game's RB action can actually enter cover.
   if (uint8_t(Native(c,base,0x5C825D83,{handle}))) result|=touch::InCover;
-  else if (uint8_t(Native(c,base,0x5BE1238D,
-           {Bits(x-1.5f),Bits(y-1.5f),Bits(z-.24f),Bits(x+1.5f),Bits(y+1.5f),Bits(z+.44f),1,1,0,1,0})))
-    result|=touch::CanCover;
+  else {
+    // Reject ground, isolated posts and far corners of the old 3 m box.
+    // Require two nearby spans at torso height on the same side.
+    auto solid=[&](float ax,float ay,float bx,float by) {
+      return uint8_t(Native(c,base,0x5BE1238D,
+              {Bits(ax),Bits(ay),Bits(z+.03f),Bits(bx),Bits(by),Bits(z+.36f),1,1,0,1,0}));
+    };
+    if (solid(x-1.05f,y-1.05f,x+1.05f,y+1.05f)) {
+      for (float s : {-1.f,1.f}) {
+        const float a=s<0 ? -1.05f : .28f, b=s<0 ? -.28f : 1.05f;
+        if ((solid(x+a,y-.44f,x+b,y-.12f) && solid(x+a,y+.12f,x+b,y+.44f)) ||
+            (solid(x-.44f,y+a,x-.12f,y+b) && solid(x+.12f,y+a,x+.44f,y+b))) {
+          result|=touch::CanCover;
+          break;
+        }
+      }
+    }
+  }
   // ThrownWeaponInfo.xml and the mission prop. A HUD prompt also
   // enables LB for other mission pickups.
   for (auto name : {"CJ_PROC_BRICK","CJ_PROC_BRICK4","CJ_PROC_BRICK5","CJ_PROC_BRICK6","AMB_BRICK"}) {
@@ -311,7 +328,7 @@ void f_008A1860(Ctx& c) {
     touch::chase.issue();
     GtaivTouchScene(c,0,false);
   } else if (++touch_frames % 3 == 0 || touch::loading.load() ||
-             touch::chase.read().kind!=touch::AimOrder::Idle) {
+             touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
@@ -362,6 +379,11 @@ void f_008A1860(Ctx& c) {
           else if (handle && uint8_t(Native(c,base,0x75D21B78,{handle}))) ctx.layout=touch::Swim;
           if (!scene) flags|=touch::Hints(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
           if (ctx.slot==6) flags|=touch::Scope;
+        }
+        if (!modern && in_vehicle && handle) {
+          const auto ride=TouchOut(c,base,0x1B067237,handle);
+          if (TouchVehicleExists(ride) && Float(TouchOut(c,base,0x16DD2D00,ride))>3.f)
+            flags|=touch::Fast;
         }
         if (modern && !scene && !phone && !save && handle &&
             uint8_t(Native(c,base,0x6A6B4F18,{handle}))) {

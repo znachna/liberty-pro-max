@@ -17,6 +17,7 @@ inline bool HideControls(bool screen, bool menu, bool inGame) {
 }
 inline std::atomic<bool> aiming{false};
 inline std::atomic<bool> running{false};
+inline std::atomic<bool> panning{false}, phoneInput{false};
 inline std::atomic<int> switchTarget{0};
 
 // The script announces its mini-game before the input switch. Store only

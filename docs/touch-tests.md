@@ -1,0 +1,24 @@
+# iPad input regression matrix
+
+Run touch_controls, touch_world, auto_aim*, launcher_mobile_options, launcher_options,
+pad_feedback and the installer tests. Build the iphoneos target. Repeat the device
+column in a save where that action is available. Automated checks do not validate
+guest camera response or mission scripts.
+
+| Area | Automated contract | On device |
+| --- | --- | --- |
+| Pause / map | Resume glyph, radar hit area, waypoint and pinch events | Open via radar, resume, repeat with radar hidden |
+| All vehicle seats | No redundant gear or rear button, left fire, accessible radio, distinct tap/hold | Switch view and station, hold rear view, release, brake, exit |
+| Weapons | HUD hit and action for foot and vehicle, held item classification | Cycle, reload, change slot during fire, pick up brick and enter car |
+| Cover | No shield from aim or stale prompt alone | Empty road, wall, enter and leave |
+| Phone | Separate presses, cancellation, no stale confirm or repeated hangup | Answer, scroll, dial, dismiss, reopen while driving |
+| Camera | Small drag, immediate release, threshold, manual priority | Test at 30 and 60 fps on foot, aiming, driving and on water |
+| Target | Visible hostile, manual character/car, generation, range, loss and LAN | Reproduce cee0343 crash by tapping a moving car and firing, then pause and resume |
+| Recovery | Reset queued inputs and held actions | Switch roles, attach pad, background and resume |
+
+## Field note
+
+The cee0343 device log ends with SIGBUS at guest 0x310 in 004151B0,
+called through 00B3D2E0 and 00B45F30. The generated native table binds
+00B45F30 to 59471B11. Avoid that on-screen query during the render callback.
+Retain the original log outside Git. Check saves and settings before and after installation.

@@ -42,7 +42,6 @@ constexpr Button foot[] = {
     {Cover, 2360, 885, 88, "shield.fill", "Cover", "Укрытие", "RB"},
     {Reload, 2302, 250, 88, "arrow.triangle.2.circlepath", "Reload", "Перезарядка", "B"},
     {Crouch, 2110, 250, 75, "figure.cooldown", "Crouch", "Присесть", "LS"},
-    {WeaponCycle, 2570, 1450, 109, "arrow.left.arrow.right", "Weapon", "Оружие", "↔"},
     {RawTrigger, 1920, 250, 70, "circle.inset.filled", "Trigger", "Курок", "RT"},
     {ScopeZoom,2140,577,90,"plus.magnifyingglass","Zoom","Зум","RS"},
     toolsPause, toolsCall, toolsMore, fallback};
@@ -53,14 +52,11 @@ constexpr Button vehicle[] = {
     {Use, 2360, 885, 119, "car.side.arrowtriangle.up.fill", "Exit", "Выйти", "Y"},
     {Horn, 2600, 1175, 82, "horn.fill", "Horn", "Гудок", "LS"},
     {Radio, 1160, 1920, 80, "radio.fill", "Radio", "Радио", "↔"},
-    {LookBack, 2578, 885, 119, "car.fill", "Look back", "Назад", "RS"},
     {Camera, 2600, 1450, 82, "video.fill", "Camera", "Камера", "⧉"},
-    {DriveBy, 2350, 577, 95, "scope", "Fire", "Огонь", "LB"},
     {DriveByLeft, 166, 577, 120, "arrow.up.left", "Fire left", "Огонь влево", "LB"},
     {DriveByRight, 412, 577, 120, "arrow.up.right", "Fire right", "Огонь вправо", "LB"},
     {SteerLeft, 161, 250, 144, "chevron.left", "Left", "Влево", ""},
     {SteerRight, 426, 250, 144, "chevron.right", "Right", "Вправо", ""},
-    {VehicleWeapon, 2390, 1450, 98, "arrow.left.arrow.right", "Weapon", "Оружие", "X"},
     toolsPause, toolsCall, toolsMore, fallback};
 constexpr Button menu[] = {
     {Up, 430, 755, 92, "chevron.up", "Up", "Вверх", ""},
@@ -72,7 +68,7 @@ constexpr Button menu[] = {
     {Prev, 1030, 166, 75, "chevron.backward.2", "Prev", "Назад", "LB"},
     {Next, 1660, 166, 75, "chevron.forward.2", "Next", "Далее", "RB"},
     {Use, 2480, 725, 90, "hand.tap.fill", "Action", "Выбор", "Y"},
-    {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, pauseButton, navButton};
+    {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, {Pause,130,1920,60,"play.fill","Resume","Продолжить",""}, navButton};
 constexpr Button phone[] = {
     {Dial, 1038, 1210, 99, "circle.grid.3x3.fill", "Dial", "Набор", "↑"},
     {Up, 1366, 911, 85, "chevron.up", "Up", "Вверх", ""},
@@ -93,29 +89,27 @@ template<size_t N> constexpr Button From(const Button (&list)[N], Action a) {
 }
 constexpr Button exitRide{Use,2578,1175,94,"rectangle.portrait.and.arrow.right","Exit","Выйти","Y"};
 constexpr Button trackAim{TrackAim,2300,577,101,"scope","Target","Цель",""};
-constexpr Button rideFire{DriveBy,2565,577,117,"burst.fill","Fire","Огонь","LB"};
+constexpr Button rideFire{DriveBy,166,577,117,"burst.fill","Fire","Огонь","LB"};
 constexpr Button brakeLever{Handbrake,2300,885,109,"parkingsign.circle.fill","Handbrake","Ручник","RB"};
-constexpr Button look{LookBack,2578,885,105,"arrow.uturn.backward","Rear","Назад","RS"};
 constexpr Button horn{Horn,2300,1175,88,"speaker.wave.2.fill","Horn","Сигнал","LS"};
-constexpr Button rideGear{VehicleWeapon,2300,1450,95,"arrow.left.arrow.right","Weapon","Оружие","X"};
-constexpr Button secondaryFire{DriveByLeft,166,577,112,"burst.fill","Fire","Огонь","LB"};
+constexpr Button secondaryFire{DriveByRight,2565,577,112,"burst.fill","Fire","Огонь","LB"};
 constexpr Button road[] = {
   From(vehicle,Gas),From(vehicle,Brake),From(vehicle,SteerLeft),From(vehicle,SteerRight),
-  brakeLever,look,horn,exitRide,rideGear,From(vehicle,Camera),From(vehicle,Radio),
+  brakeLever,horn,exitRide,From(vehicle,Camera),From(vehicle,Radio),
   {Accept,2010,1175,90,"a.circle","Action","Действие","A"},
   {Cancel,2010,885,90,"b.circle","Back","Назад","B"},
   trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button boat[] = {
-  From(vehicle,Gas),From(vehicle,Brake),look,exitRide,rideGear,From(vehicle,Camera),
+  From(vehicle,Gas),From(vehicle,Brake),exitRide,From(vehicle,Camera),
   From(vehicle,Radio),trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button pilot[] = {
   {Collective,2400,385,260,"arrow.up.and.down.and.arrow.left.and.right","Lift / turn","Тяга / курс",""},
-  {FlightFire,2510,857,121,"burst.fill","Fire","Огонь","A"},
-  {AuxFire,2220,857,98,"bolt.fill","Secondary","Доп.","X"},
+  {FlightFire,166,577,121,"burst.fill","Fire","Огонь","A"},
+  {AuxFire,166,885,98,"bolt.fill","Secondary","Доп.","X"},
   {TrackAim,2220,1175,95,"scope","Bearing","Курс",""},exitRide,
   From(vehicle,Camera),From(vehicle,Radio),toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button passenger[] = {
-  trackAim,rideFire,exitRide,rideGear,look,From(vehicle,Camera),From(vehicle,Radio),
+  trackAim,rideFire,secondaryFire,exitRide,From(vehicle,Camera),From(vehicle,Radio),
   {Accept,2550,250,128,"checkmark","OK","Выбор","A"},
   {Cancel,2300,250,98,"arrow.backward","Back","Назад","B"},
   toolsPause,toolsCall,toolsMore,fallback};
@@ -123,7 +117,7 @@ constexpr Button transit[] = {
   exitRide,From(vehicle,Camera),{Accept,2550,250,128,"checkmark","OK","Выбор","A"},
   {Cancel,2300,250,98,"arrow.backward","Back","Назад","B"},
   {Up,430,755,92,"chevron.up","Up","Вверх",""},{Down,430,243,92,"chevron.down","Down","Вниз",""},
-  From(menu,Left),From(menu,Right),From(vehicle,VehicleWeapon),From(vehicle,Radio),
+  From(menu,Left),From(menu,Right),From(vehicle,Radio),
   toolsPause,toolsCall,toolsMore};
 constexpr Button swim[] = {
   {Sprint,2560,250,146,"figure.pool.swim","Swim","Плыть","A"},
@@ -168,7 +162,7 @@ inline Position Place(Layout mode, const Button& b, double width, double height)
   const double unit = std::min(width/2732.,height/2048.);
   const double pitch = std::max(45./182.,unit*1.135);
   double x = b.x*width/2732.;
-  if ((mode==Vehicle || Driver(mode) || mode==DrivingPhone) && b.x<800 && b.y<1550) x = b.x*pitch;
+  if ((Riding(mode) || mode==DrivingPhone) && b.x<800 && b.y<1550) x = b.x*pitch;
   if ((Riding(mode) || mode==Foot || mode==DrivingPhone || mode==Swim) && b.x>1800) x = width-(2732-b.x)*pitch;
   return {std::clamp(x, r, width - r),
           std::clamp((2048 - b.y) * height / 2048., r, height - r), r};

@@ -68,7 +68,7 @@ the menu, drag the buttons and tap Done. Reset restores the selected
 layout. Cancel discards the edits. Connecting a controller hides the overlay.
 
 - During touch play the mini-map and its rings sit at the upper left.
-  Tap the mini-map to pause, on foot or in a car. Touch controls hide
+  Tap the mini-map to pause and Play in the menu to resume. Touch controls hide
   during loading. Menu rows, help and legend text have 16% taller letters
   and 8% more width, with the original row spacing.
   The game reads a separate HUD file generated from the current install
@@ -85,15 +85,21 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   the left stick for fine turns. Slide between gas and brake on the right.
   Hold brake to reverse after stopping. The handbrake sits above the pedals.
   Drag vertically on a steering arrow to lean on a bike. In a boat use
-  the left stick with the pedals. Tap Weapon to cycle or hold it for lights.
-  Hold Exit for 0.45 seconds at speed or in a helicopter.
+  the left stick with the pedals. Tap the upper-right weapon area to cycle
+  or hold it for lights. The same area works while the weapon graphic fades.
+  At speed or in a helicopter hold Exit for 0.45 seconds. A ring shows progress.
+- Tap the camera to change view. Hold it for rear view, then release it.
+  Tap Radio beside the phone for the next station. Swipe left on Radio for
+  the previous one, or hold it to switch the radio on or off.
 - **Vehicle targeting** is experimental. Tap a person or occupied car,
   tap Target to find an enemy in the direction of the camera, or drag it
   towards a sector relative to the vehicle. Drag down for the rear.
   Tap empty space or drag the camera to release. Selecting never fires.
   The game determines firing arcs. A marker cannot guarantee a clear shot.
-- Hold Fire and drag for manual fire. For combined fire, acquire a target,
-  hold Gas and slide onto Fire when the marker is centred. Move back to Gas
+- Fire is on the left in vehicles and on the right on foot. With vehicle
+  assistance, pressing Fire can pick up a visible threat or a person at
+  the crosshair. A drag takes manual control. For combined fire, acquire a target,
+  hold Gas and slide onto the temporary zone above it when the marker is centred. Move back to Gas
   to stop firing. Release to end both inputs. Braking, losing alignment
   or losing the target interrupts combined fire. No combined gesture with
   thrown items, in multiplayer, or as a passenger.
@@ -116,14 +122,16 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   nearby bricks and pickup hints. Aim at the window and hold **Throw**,
   drag to adjust, then release. A short tap gives a short throw input.
   Grenades use the same gesture. The shield appears near potential cover,
-  while aiming or in cover. The game decides whether a surface is usable.
+  and in cover. Aiming alone does not reveal the shield. The game decides whether a surface is usable.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.
 - Tap the phone icon or the message indicator. Swipe up to move down a list, swipe
   down to go back up. Tap to confirm the highlighted item. Green selects
   or answers and red backs out or ends a call. The cross steps back
-  through phone menus. The controller icon restores game controls.
+  through menus while the phone remains open. A new command cancels the
+  remaining back presses. Hold an arrow to repeat. Repeated confirmations
+  can enter the same digit twice.
   From the phone home screen, tap **Dial** to send Up and open number
   entry. Use the four arrows or swipes to highlight a digit and confirm it.
 - With fists selected, tap **Punch** for a single hit. A double tap adds
@@ -141,15 +149,15 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   to leave aim, or drag to look around.
   Fire alone can also aim for you.
   **Trigger (RT)** always sends the raw trigger for scripted activities.
-  Weapon appears when the inventory has an alternative to fists.
-  Tap Weapon to cycle forward or swipe left to cycle back. Hold Weapon for
+  Use the top-right weapon area when the inventory has another weapon.
+  Tap to cycle forward or swipe left to cycle back. Hold the area for
   0.38 seconds and release to reload a gun, or use Reload under **…**.
 - In **Extras**, disable **Context controls and separate vehicle layouts**
   for the original vehicle profile with two directional fire buttons. Its
   saved positions remain under Vehicle (V1). Disable **Aim in vehicles**
   for manual fire, or enable **Vehicle target indicator only** to keep
   the marker without camera correction or combined fire. Sliding to fire
-  has a separate switch. The additional fire button and high contrast
+  has a separate switch. The extra right fire button and high contrast
   outlines default to off.
 - **Extras** also contains Touch auto-aim, Auto-switch on kill and Manual
   target switching. All three default to on. Assistance applies on foot

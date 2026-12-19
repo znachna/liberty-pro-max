@@ -265,12 +265,13 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
   const float facing=Bearing(forwardX,forwardY);
   const float cameraAngle=Bearing(camera.m[0][3],camera.m[1][3]);
   const bool follow=request.kind==AimOrder::Follow, tap=request.kind==AimOrder::Tap;
+  const bool firing=request.kind==AimOrder::Fire || request.fromFire;
   auto consider=[&](const Entity& e,bool car) {
     if (follow && (request.car!=car || e.handle!=request.target)) return;
     if (car) {
       if (e.handle==own.handle || Rd32(e.addr+0x1354)==3) return;
     } else if (!LiveOther(player,e.addr) || !Rd32(e.addr+0x224) ||
-               (!tap && !follow && !Threat(player,e.addr))) return;
+               (!tap && !follow && !firing && !Threat(player,e.addr))) return;
     const auto d=Distance2(own.pos,e.pos);
     if (!(d>1.6f && d<maxRange*maxRange)) return;
     const float bearing=Bearing(e.pos.x-own.pos.x,e.pos.y-own.pos.y);
@@ -281,6 +282,9 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
     center.z+=car ? .25f : .24f;
     ScreenPoint pixel{};
     const bool visible=camera.project(center,pixel);
+    if (firing && !visible) return;
+    const bool deliberate=visible && std::hypot((pixel.x-.5f)*request.aspect,pixel.y-.5f)<.055f;
+    if (firing && !follow && !deliberate && !Threat(player,e.addr)) return;
     float score=d;
     if (tap) {
       if (!visible) return;
@@ -299,7 +303,10 @@ touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request
         score=BodyHit(request.point,a,b,request.aspect);
         if (!(score>=0)) return;
       }
-    } else if (!follow) score=std::abs(error)*40+std::sqrt(d);
+    } else if (!follow) {
+      score=std::abs(error)*40+std::sqrt(d);
+      if (firing && deliberate) score-=150.f;
+    }
     Guide guide{};
     guide.active=true;
     guide.visible=visible;

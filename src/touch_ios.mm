@@ -92,6 +92,10 @@ bool RealPad() {
 namespace {
 NSString* const layoutKey = @"TouchPositionsV1";
 NSString* Key(Layout mode, Action a) {
+  // Do not restore an old right-hand fire position over the gas gesture.
+  if ((Chasing(mode) && (a==DriveBy || a==DriveByRight)) ||
+      (mode==Pilot && (a==FlightFire || a==AuxFire)))
+    return [NSString stringWithFormat:@"leftFire.%d.%d", int(mode), int(a)];
   return [NSString stringWithFormat:@"%d.%d", int(mode), int(a)];
 }
 bool Russian() {
@@ -272,9 +276,8 @@ struct Track {
   Weapon _weapon;
   bool _save, _enabled, _manual, _aiming, _showPhone, _phoneCall;
   bool _expanded, _wasPhone, _onCall;
-  double _openingUntil, _nextBack, _enterAt;
-  unsigned _backs;
-  PhoneKeys _phoneKeys;
+  double _openingUntil, _enterAt;
+  PhoneKeys _phoneKeys, _stationKeys;
   MapZoom _zoom;
   uint32_t _hud, _vehicle, _slot;
   bool _roles, _assist, _combo, _secondFire, _raw, _preview, _ink;
@@ -285,6 +288,7 @@ struct Track {
   uint64_t _lastFrame;
   double _freshUntil;
   UIImageView* _mark;
+  CAShapeLayer* _holdRing;
   UIView* _liftKnob;
   RunGesture _run;
   CarHint _car;
@@ -312,6 +316,13 @@ struct Track {
     _combo = _assist && !_preview && (![prefs objectForKey:@"TouchCombo"] || [prefs boolForKey:@"TouchCombo"]);
     _secondFire = [prefs boolForKey:@"TouchSecondFire"];
     _vehicle=noHandle;
+    _holdRing=[CAShapeLayer layer];
+    _holdRing.fillColor=UIColor.clearColor.CGColor;
+    _holdRing.strokeColor=UIColor.whiteColor.CGColor;
+    _holdRing.lineWidth=3;
+    _holdRing.zPosition=4;
+    _holdRing.hidden=YES;
+    [self.layer addSublayer:_holdRing];
     _mark=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
     _mark.bounds=CGRectMake(0,0,25,25);
     _mark.layer.shadowOpacity=.95;
@@ -367,7 +378,10 @@ struct Track {
   _enterAt = 0;
   _carArrow.hidden = YES;
   _phoneKeys = {};
-  _backs = 0;
+  _stationKeys = {};
+  touch::phoneInput=false;
+  _holdRing.hidden=YES;
+  touch::panning=false;
   touch::running = false;
   _run = {};
   std::fill_n(_until, Count, 0.);
@@ -391,9 +405,9 @@ struct Track {
     if (_roles && _layout==Foot && b.action==Reload && _weapon==Weapon::Melee &&
         !(_hud&(PromptB|InFight))) v.hidden=YES;
     if (b.action==Dial && (!phone || _onCall)) v.hidden=YES;
-    if (phone && (b.action==More || (_onCall && b.action>=Up && b.action<=Right))) v.hidden=YES;
+    if (phone && (b.action==More || b.action==Nav || (_onCall && b.action>=Up && b.action<=Right))) v.hidden=YES;
     if (_layout == Phone && !phone && (b.action == More || b.action == Close)) v.hidden = YES;
-    if (phone && _onCall && (b.action == Accept || b.action == Close)) v.hidden = YES;
+    if (phone && _onCall && b.action==Close) v.hidden=YES;
     if (v.hidden) continue;
     Button shown = b;
     if (_layout == Foot && b.action == Attack && _weapon == Weapon::Melee) shown.symbol = "figure.boxing";
@@ -409,20 +423,23 @@ struct Track {
     if (b.action==DriveBy && (_hud&CopCar) && (_hud&PromptLB) && !(_hud&Fast)) {
       shown.symbol="desktopcomputer"; shown.en="Computer"; shown.ru="Компьютер";
     }
-    if (b.action==Use && GuardExit(_layout,_hud)) {
-      shown.en="Hold exit"; shown.ru="Зажми";
-    }
     if (b.action==Nav && _raw) shown.symbol="arrow.uturn.backward";
     if (b.action == More && _expanded) shown.symbol = "xmark";
     if (b.action == Use && _layout == Foot && !_save && _car.nearby) { shown.symbol = "car.side.fill"; shown.en = "Enter"; shown.ru = "Сесть"; }
     if (b.action==Use && _layout==Foot && (_hud&Taxi) && !_save) {
       shown.symbol="car.side.fill"; shown.en="Hold taxi"; shown.ru="Такси";
     }
+    if (phone && b.action==Accept && !_onCall) {
+      shown.symbol="checkmark"; shown.en="Select"; shown.ru="Выбор";
+    }
+    if (phone && b.action==Cancel && !_onCall) {
+      shown.symbol="arrow.backward"; shown.en="Back"; shown.ru="Назад";
+    }
     if (phone && b.action == Cancel && _onCall) {
       shown.en = "Hang up";
       shown.ru = "Отбой";
     }
-    const bool label = (b.action==Use && (GuardExit(_layout,_hud) || (_hud&Taxi))) || b.action==Pickup || b.action==Dial || (b.action==Attack && Throwable(_weapon));
+    const bool label = (b.action==Use && (_hud&Taxi)) || b.action==Pickup || b.action==Dial || (b.action==Attack && Throwable(_weapon));
     Decorate(v,shown,(b.action==Reload && (_hud&PromptB)) ? Weapon::Other : _weapon,
              _save,_aiming,!_expanded && !label);
     if (phone && b.action == Accept) v.backgroundColor = [UIColor colorWithRed:.04 green:.52 blue:.29 alpha:.95];
@@ -498,12 +515,9 @@ struct Track {
     t.start = t.last = t.at = [finger locationInView:self];
     t.began = now;
     t.action = [self hit:t.at];
-    if (_roles && t.action==Count && !_expanded && (_hud&CanAct)) {
+    if (t.action==Count) {
       const auto p=[self normalized:t.at];
-      if (WeaponHit(p.x,p.y)) {
-        if (_layout==Foot && (_hud&Weapons)) t.action=WeaponCycle;
-        else if (Chasing(_layout) && (_hud&CarWeapons)) t.action=VehicleWeapon;
-      }
+      if (WeaponHit(p.x,p.y)) t.action=WeaponAction(_layout,_hud);
     }
     if ((_hud&Disabled) && t.action!=Pause) continue;
     if (_layout==Scene && now>=_sceneUntil) {
@@ -538,34 +552,44 @@ struct Track {
       } else if (!t.map) menuPointer.begin(point);
     }
     if (PhoneView(_layout) && _phoneCall && !KeepPedal(t.action)) {
-      if (t.action==Dial) {
-        _backs=0;
-        _phoneKeys.select(Up);
-        continue;
-      }
-      if (t.action == Close) {
-        _phoneKeys.select(Cancel);
-        _backs = 5;
-        _nextBack = now + .27;
-        continue;
-      }
-      if (t.action == Accept || t.action == Cancel || Arrow(t.action)) {
-        _backs = 0;
-        if (Arrow(t.action)) {
-          _phoneKeys.push(t.action);
-          t.repeatAt=now+.4;
-          _tracks[(__bridge void*)finger]=t;
-        }
+      // Confirm opening before sending a command to the phone. A rejected
+      // open must never turn Accept or Cancel into a gameplay button.
+      const auto phoneState=sceneState.read();
+      if (!phoneState.phone && !phoneState.call) continue;
+      if (t.action==Pause) { _until[Pause]=now+.105; continue; }
+      if (_phoneKeys.remaining) _phoneKeys.interrupt(now);
+      if (t.action==Close || t.action==Dial || t.action==Cancel || t.action==Accept) {
+        std::erase_if(_tracks,[](const auto& e){return e.second.scroll || e.second.repeatAt;});
+        if (t.action==Close) _phoneKeys.close(now,phoneState.frame);
         else if (t.action==Accept && !_onCall) _phoneKeys.confirm();
-        else _phoneKeys.select(t.action);
+        else {
+          _phoneKeys.interrupt(now);
+          _phoneKeys.push(t.action==Dial ? Up : t.action);
+        }
         continue;
       }
-      t.scroll = !_onCall && t.action == Count;
+      if (Arrow(t.action)) {
+        _phoneKeys.push(t.action);
+        t.repeatAt=now+.4;
+        _tracks[(__bridge void*)finger]=t;
+        continue;
+      }
+      if (_onCall || t.action!=Count) continue;
+      t.scroll=true;
     }
     t.guarded=(t.action==Use && GuardExit(_layout,_hud)) || t.action==Skip;
     if (t.action==VehicleWeapon || t.action==LookBack || t.action==Camera) {
       chase.issue();
       _guide={};
+    }
+    if ((t.action==DriveBy || t.action==DriveByRight) && Chasing(_layout) && _assist &&
+        (_hud&GunReady) && (_hud&CanAct) && !(_hud&NoAssist) &&
+        !((_hud&CopCar) && (_hud&PromptLB) && !(_hud&Fast)) && chase.read().kind==AimOrder::Idle) {
+      AimOrder shot;
+      shot.kind=AimOrder::Fire;
+      shot.vehicle=_vehicle;
+      shot.aspect=float(self.bounds.size.width/self.bounds.size.height);
+      chase.issue(shot);
     }
     if (t.action==Gas) t.pedal.armed=_combo && _guide.active;
     t.stick = _layout!=Passenger && _layout!=Transit && _layout!=Scene &&
@@ -640,7 +664,7 @@ struct Track {
       _until[Use] = now + .1;
       return;
     }
-    if (!t.guarded && !(Driver(_layout) && (t.action==Gas || t.action==Brake)) && t.action != Count && t.action != Aim && t.action != WeaponCycle && t.action != Radio &&
+    if (!t.guarded && !(t.action==Camera && SharedCamera(_layout)) && !(Driver(_layout) && (t.action==Gas || t.action==Brake)) && t.action != Count && t.action != Aim && t.action != WeaponCycle && t.action != Radio &&
         t.action != Attack && t.action != SteerLeft && t.action != SteerRight)
       _until[t.action] = now + .082;
     _tracks[(__bridge void*)finger] = t;
@@ -678,17 +702,18 @@ struct Track {
       continue;
     }
     if (t.scroll) {
+      if (!sceneState.read().phone || _onCall) continue;
       t.drag.step(t.at.x-prev.x,t.at.y-prev.y,_phoneKeys);
       continue;
     }
     const auto dx = t.at.x - t.start.x, dy = t.at.y - t.start.y;
-    if (std::hypot(dx,dy)>16) {
+    if (std::hypot(dx,dy)>(t.action==TrackAim || t.radar ? 16. : 5.)) {
       if (!t.swiped && (Chasing(_layout) || _layout==Pilot) && ((!t.stick && t.action==Count) ||
-          t.action==DriveBy || t.action==DriveByLeft)) {
+          t.action==DriveBy || t.action==DriveByRight || t.action==DriveByLeft)) {
         chase.issue();
         _guide={};
       }
-      if (t.action==Count || t.action==TrackAim || t.action==DriveBy || t.action==DriveByLeft)
+      if (t.action==Count || t.action==TrackAim || t.action==DriveBy || t.action==DriveByRight || t.action==DriveByLeft)
         t.swiped=true;
     }
     if (Driver(_layout) && (t.action==Gas || t.action==Brake)) {
@@ -699,9 +724,10 @@ struct Track {
         UIView* v=_buttons[hit];
         if (distance(v)>v.bounds.size.width*.5) hit=Count;
       }
-      UIView* fire=_buttons[DriveBy];
-      if (hit==DriveBy) hit=Count;
-      if (hit==Count && fire && !fire.hidden && std::hypot(dx,dy)>=12 &&
+      // Only a touch that began on the gas pedal can use the extra zone.
+      UIView* fire=_buttons[DriveByRight];
+      if (hit==DriveByRight || hit==DriveBy) hit=Count;
+      if (hit==Count && fire && std::hypot(dx,dy)>=12 &&
           Pedal::inside(distance(fire),fire.bounds.size.width*.5,t.pedal.fire)) hit=DriveBy;
       t.pedal.move(t.action,hit,_guide.active,_combo);
       continue;
@@ -743,7 +769,7 @@ struct Track {
       continue;
     }
     if (t.scroll) {
-      if (_onCall) continue;
+      if (_onCall || !sceneState.read().phone) continue;
       if (!t.drag.moved && now-t.began < .4 && std::hypot(end.x-t.start.x,end.y-t.start.y)<14)
         _phoneKeys.confirm();
       continue;
@@ -768,7 +794,14 @@ struct Track {
       for (auto& [id,f]:_tracks) f.pedal={};
       continue;
     }
-    if (t.action==Radio && t.radioHeld) continue;
+    if (t.action==Camera && SharedCamera(_layout)) {
+      if (!RearView(now-t.began)) _until[Camera]=now+.095;
+      continue;
+    }
+    if (t.action==Radio) {
+      if (!t.radioHeld) _stationKeys.push(RadioStep(end.x-t.start.x));
+      continue;
+    }
     if (t.action == Sprint && _layout==Foot)
       _run.end(now,now-t.began,!_aiming && std::hypot(end.x-t.start.x,end.y-t.start.y)<22);
     if (t.action == Aim && !t.swiped) {
@@ -787,7 +820,7 @@ struct Track {
       _until[Reload] = now+.105;
       continue;
     }
-    if (t.action == WeaponCycle || t.action == Radio) {
+    if (t.action == WeaponCycle) {
       _until[end.x-t.start.x < -22 ? Left : Right] = now + .095;
       const bool keep = _combat.latched && _weapon == Weapon::Gun;
       _combat = {};
@@ -808,18 +841,17 @@ struct Track {
   _onCall = context.call;
   if (callChanged) {
     _phoneKeys = {};
-    _backs = 0;
     std::erase_if(_tracks,[](const auto& pair){ return pair.second.repeatAt || pair.second.scroll; });
   }
   if (_raw && (context.layout!=_rawOrigin || context.phone)) _raw=false;
   if (context.layout == Menu || context.layout==Scene) {
     _showPhone = _phoneCall = false;
-  } else if (context.phone && !_wasPhone) {
+  } else if ((context.phone || context.call) && !_wasPhone) {
     _showPhone = _phoneCall = true;
-  } else if (_phoneCall && !context.phone && (_wasPhone || now > _openingUntil)) {
+  } else if (_phoneCall && !context.phone && !context.call && (_wasPhone || now > _openingUntil)) {
     _showPhone = _phoneCall = false;
   }
-  _wasPhone = context.phone && context.layout != Menu;
+  _wasPhone=(context.phone || context.call) && context.layout!=Menu && context.layout!=Scene;
   const Layout panel=_phoneCall && _roles && PhoneDriving(context.layout) ? DrivingPhone : Phone;
   const Layout mode = _showPhone ? panel : _raw ? Activity : PlayMode(context,_roles);
   const Weapon weapon = mode==Foot || Chasing(mode) ? context.weapon : Weapon::Other;
@@ -827,6 +859,10 @@ struct Track {
   const auto car = mode==Foot || mode==Swim ? context.car : CarHint{};
   const auto hud=context.hud | (_assist ? 0u : uint32_t(NoAssist)) |
                    (_secondFire ? uint32_t(SecondFire) : 0u);
+  if (mode==Foot && (_hud&(CanCover|InCover)) && !(hud&(CanCover|InCover))) {
+    _until[Cover]=0;
+    std::erase_if(_tracks,[](const auto& pair){ return pair.second.action==Cover; });
+  }
   if (mode==Scene && _sceneUntil && now>=_sceneUntil) {
     _sceneUntil=0;
     [self refresh];
@@ -838,10 +874,10 @@ struct Track {
     chase.issue();
     std::erase_if(_tracks,[](auto& pair) {
       auto a=pair.second.action;
-      return a==DriveBy || a==DriveByLeft || a==TrackAim;
+      return a==DriveBy || a==DriveByLeft || a==DriveByRight || a==TrackAim;
     });
     for (auto& [id,f]:_tracks) f.pedal={};
-    _until[DriveBy]=_until[DriveByLeft]=0;
+    _until[DriveBy]=_until[DriveByLeft]=_until[DriveByRight]=0;
   }
   _activity=context.activity;
   _vehicle=context.vehicle;
@@ -905,33 +941,60 @@ struct Track {
   }
   bool down[Count] = {};
   for (int i=0; i<Count; ++i) down[i] = _until[i] > now;
+  if (Riding(mode)) {
+    const auto station=_stationKeys.sample(now);
+    if (station!=Count) down[station]=true;
+  }
+  touch::phoneInput=PhoneView(mode) && _phoneCall;
   if (PhoneView(mode) && _phoneCall) {
-    if (_backs && now >= _nextBack && context.phone && !context.call) {
-      _phoneKeys.select(Cancel);
-      _nextBack = now + .27;
-      --_backs;
-    }
+    _phoneKeys.advance(now,context.frame,context.phone,context.call);
     Action key = _phoneKeys.sample(now);
     if (key != Count) down[key] = true;
   }
   Stick stick{}, rightStick{};
   FlightAxes flight;
-  bool pedalFire=false;
+  bool pedalFire=false,showCombo=false;
+  _holdRing.hidden=YES;
   _liftKnob.hidden=YES;
   double dx = 0, dy = 0;
   for (auto& [key,t] : _tracks) {
     if (t.radar || t.pointer || t.scroll || t.tapOnly) continue;
     if (t.repeatAt) {
-      if (!_onCall && now>=t.repeatAt && _phoneKeys.pending.empty()) {
+      if (!_onCall && now>=t.repeatAt && _phoneKeys.key==Count && _phoneKeys.pending.empty()) {
         _phoneKeys.push(t.action);
         t.repeatAt=now+.16;
       }
       continue;
     }
     const Action a = t.action;
-    if (t.guarded && now-t.began<.45) continue;
+    if (a==Camera && SharedCamera(mode)) {
+      if (RearView(now-t.began)) down[LookBack]=true;
+      continue;
+    }
+    if (t.guarded && now-t.began<exitDelay) {
+      UIView* v=_buttons[a];
+      if (v && !v.hidden) {
+        const auto rect=CGRectInset(v.frame,3,3);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _holdRing.path=[UIBezierPath bezierPathWithArcCenter:v.center radius:rect.size.width*.5
+                       startAngle:-M_PI_2 endAngle:3*M_PI_2 clockwise:YES].CGPath;
+        _holdRing.strokeEnd=(now-t.began)/exitDelay;
+        _holdRing.hidden=NO;
+        [CATransaction commit];
+      }
+      continue;
+    }
     if (t.guarded && a==Use && mode==Foot && !(_hud&Taxi)) continue;
-    if (_roles && a==Radio && now-t.began>.38) { t.radioHeld=true; down[Right]=true; }
+    if (a==Radio && now-t.began>=radioDelay && (t.radioHeld || std::abs(t.at.x-t.start.x)<22)) {
+      if (!t.radioHeld) {
+        _stationKeys={};
+        _until[Right]=now+.8;
+        down[Left]=false;
+      }
+      t.radioHeld=true;
+      down[Right]=true;
+    }
     if (a==Collective) {
       UIView* disc=_buttons[a];
       CGFloat r=disc.bounds.size.width*.36;
@@ -944,11 +1007,16 @@ struct Track {
     }
     if (mode==Bike && (a==SteerLeft || a==SteerRight))
       stick.y=AxisDead((t.at.y-t.start.y)/_radius);
-    if (Driver(mode) && a==Gas)
+    if (Driver(mode) && a==Gas) {
       pedalFire|=t.pedal.sample(_combo && _guide.active && (!t.pedal.fire || _guide.aligned));
+      showCombo|=t.pedal.armed && _guide.aligned;
+    }
     // Keep the image under a tapping finger still until a drag is clear.
-    if (a==Count && !t.swiped && now-t.began<.36 &&
-        ((mode==Foot && _enabled && weapon==Weapon::Gun) || (_assist && CombatRole(mode,hud)))) continue;
+    if (a==Count && !t.stick && !t.swiped && mode!=Activity) continue;
+    if (Chasing(mode) && (a==DriveBy || a==DriveByRight) && !t.swiped) {
+      down[a]=true;
+      continue;
+    }
     if (a != Count && a != WeaponCycle && a != Radio) down[a] = true;
     if (t.stick) {
       // Anchor where the finger landed, just like the original release.
@@ -963,6 +1031,15 @@ struct Track {
     }
     t.last = t.at;
   }
+  if (Chasing(mode) && !down[DriveBy] && !down[DriveByRight]) {
+    if (chase.read().fromFire) {
+      chase.endFire();
+      _guide={};
+      _mark.hidden=YES;
+    }
+  }
+  if (Driver(mode) && !_secondFire && _buttons[DriveByRight])
+    _buttons[DriveByRight].hidden=!(showCombo && !down[Brake]);
   if (Driver(mode) && down[Brake]) {
     down[Gas]=false;
     for (auto& [id,t]:_tracks) t.pedal={};
@@ -1003,7 +1080,8 @@ struct Track {
     if (down[i] && button>=0 && !(melee && a==Reload && (!_roles || !(hud&PromptB))))
       buttons[button]=true;
     if (!_buttons[i] || _buttons[i].hidden) continue;
-    const bool lit = (a==TrackAim && _guide.active) || down[i] || (a == Aim && _aiming) || (a == Attack && (combat.strike != Strike::None || combat.fire));
+    const bool lit = (a==Camera && down[LookBack]) || (a==DriveByRight && pedalFire) ||
+                     (a==Radio && (down[Right] || down[Left])) || (a==TrackAim && _guide.active) || down[i] || (a == Aim && _aiming) || (a == Attack && (combat.strike != Strike::None || combat.fire));
     const bool primary = !_expanded && Primary(a);
     const CGFloat alpha = primary ? (lit ? 1. : .91) : lit || (save && a == Use) ? 1. : (PhoneView(mode) || _expanded ? .88 : .62);
     UIView* v = _buttons[i];
@@ -1029,17 +1107,18 @@ struct Track {
     case Strike::Kick: buttons[X] = true; break;
     case Strike::None: break;
   }
-  const double ease = 1-std::exp(-dt*65);
-  const double speed = _aiming ? ((hud&Scope) ? 1700. : 990.) : 640.;
-  _lookX += (std::clamp(dx/(dt*speed),-1.,1.)-_lookX)*ease;
-  _lookY += (std::clamp(dy/(dt*speed),-1.,1.)-_lookY)*ease;
+  const auto pan=Pan(dx,dy,dt,self.bounds.size.height,_aiming,(hud&Scope) && _aiming);
+  _lookX=pan.x;
+  _lookY=pan.y;
   if (mode==Activity) {
     _lookX=rightStick.x;
     _lookY=rightStick.y;
-  } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack]) {
+  } else if (_guide.active && mode!=Pilot && !_preview && !down[LookBack] && !pan.x && !pan.y) {
     _lookX=Correction(_guide.yaw,.02,.73);
     _lookY=Correction(_guide.pitch,.02,.48);
   }
+  touch::panning=mode!=Activity && mode!=Menu && !PhoneView(mode) &&
+                  (_lookX || _lookY || (_guide.active && !_preview && mode!=Pilot));
   if (mode==Pilot) {
     buttons[LB]=flight.yaw<0;
     buttons[RB]=flight.yaw>0;

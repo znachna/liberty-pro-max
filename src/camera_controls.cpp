@@ -26,6 +26,7 @@
 
 #include "hook_util.h"
 #include "option.h"
+#include "touch_controls.h"
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -109,7 +110,10 @@ void hook_00A8A6DA(Ctx& c) {
   static const bool on = OptionOn("GTAIV_PAD_CAMERA_DELAY", false);
   static Delay delay;
   float v = Lane0(c.xmm[0]) / Lane0(c.xmm[1]);
-  if (on && UsingPad(c) && delay.Hold(RightStickMoved(c) ? kCameraDelayMs : 0)) v = 0.0f;
+  if (touch::overlayActive.load()) {
+    static Delay touchDelay;
+    if (touchDelay.Hold(touch::panning.load() ? 650 : 0)) v=0.f;
+  } else if (on && UsingPad(c) && delay.Hold(RightStickMoved(c) ? kCameraDelayMs : 0)) v = 0.0f;
   SetLane0(c.xmm[0], v);
 }
 
@@ -120,6 +124,10 @@ namespace {
 bool CarCameraHold(Ctx& c) {
   static const bool on = OptionOn("GTAIV_CAR_CAMERA_DELAY", false);
   static Delay delay;
+  if (touch::overlayActive.load()) {
+    static Delay touchDelay;
+    return touchDelay.Hold(touch::panning.load() ? 650 : 0);
+  }
   if (!on) return false;
   const bool moved = UsingPad(c) ? RightStickMoved(c) : MouseMoved();
   return delay.Hold(moved ? kCameraDelayMs : 0);

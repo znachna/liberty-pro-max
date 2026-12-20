@@ -1,11 +1,20 @@
-# Liberty Pro Max · iPad Touch
+# Liberty Pro Max — iPad Edition
 
-An independent fork of [Awis13/Liberty Pro Max](https://github.com/Awis13/liberty-pro-max)
-for playing GTA IV and its episodes on an iPad. The fork adds context-sensitive
-touch controls, optional aim assistance, a touch HUD and a Personal Team
-installation path. It also adds optional on-foot targeting on Mac.
+**GTA IV and Episodes from Liberty City with touch controls redesigned for iPad.**
+
+The controls change with what you’re doing. Get in a car and the movement
+stick gives way to steering and pedals. Take off in a helicopter and the
+stick controls tilt, with separate buttons for turning, climbing and
+descending. Open the city map and pinch to zoom.
+
+This independent fork of [Awis13/Liberty Pro Max](https://github.com/Awis13/liberty-pro-max)
+adds editable touch layouts, an iPad HUD, optional aim assistance and
+installation with an Xcode Personal Team. You’ll need an Apple silicon Mac
+and your own GTA IV game files.
 
 **[Build this fork](#quick-start) · [Touch controls](docs/install-devices.md#ipad-touch-controls) · [Test matrix](docs/touch-tests.md) · [Upstream changes](https://github.com/Awis13/liberty-pro-max/compare/main...znachna:liberty-pro-max:main)**
+
+## Playing on iPad
 
 | In the game | Try this |
 | --- | --- |
@@ -23,6 +32,8 @@ See [device notes](docs/install-devices.md) for mini-games, missions and
 the manual pad. Some actions still need verification in the relevant mission.
 
 ## About the port
+
+The fork also offers optional on-foot targeting on Mac.
 
 **Grand Theft Auto IV (PC 1.0.8.0) running natively on Apple silicon Macs and iPads, and experimentally on the iPhone and Apple TV.**
 

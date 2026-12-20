@@ -517,6 +517,12 @@ bool SniperMovement() {
 }  // namespace
 void hook_00A612D4(Ctx& c) { CmpFlags<4>(c, SniperMovement() ? 0 : Rd32(c.eax + 4), 6); }
 void hook_00A81E06(Ctx& c) {
+  // 00A81E37 scales the current field of view by this signed input.
+  // Feed the two on-screen keys here regardless of SniperMovement.
+  if (const auto zoom=touch::ScopeInput(); zoom && !Rd8(0x010FC63F) && !Rd8(0x018CB06C)) {
+    x87::LoadF32(c.fpu,Bits(float(zoom)));
+    return;
+  }
   if (!SniperMovement()) {
     CallGuest(c, 0x008A5150, {Rd32(c.esp)});
     return;

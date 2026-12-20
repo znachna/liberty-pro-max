@@ -329,6 +329,7 @@ void hook_00B4F179(Ctx& c) {
     for (char& ch : name) ch = char(std::tolower(uint8_t(ch)));
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
     touch::currentActivity=touch::ScriptActivity(name);
+    ++touch::activitySession;
 #endif
     g_minigame_capped = on && (name == "pool_game" || name == "air_hockey" || name == "arm_wrestling" ||
                         name == "tenpinbowl" || name == "drinking");

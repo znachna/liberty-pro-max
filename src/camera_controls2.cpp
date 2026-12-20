@@ -38,6 +38,7 @@ namespace recomp::gen {
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 void GtaivTouchMelee(const Ctx& live, uint32_t player);
 void GtaivTouchAcquire(const Ctx& live, uint32_t player, bool retry);
+bool TouchDeadTarget(const Ctx&,uint32_t,uint32_t);
 #endif
 
 using namespace hook;
@@ -448,13 +449,19 @@ void hook_00A5B2F9(Ctx& c) {
 // target reference correctly. Keep the caller's registers intact.
 void hook_00A604E1(Ctx& c) {
   const uint32_t slot = c.esi + kTarget;
-  if ((aimDecision.precise && Rd32(slot)) ||
+  bool deadTouch=false;
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  if (aimDecision.active && aimDecision.touchscreen && Rd32(slot) && touch::touchAssist.load())
+    deadTouch=TouchDeadTarget(c,c.esi,Rd32(slot));
+#endif
+  if (deadTouch || (aimDecision.precise && Rd32(slot)) ||
       (aimDecision.automatic && DeadPed(Rd32(slot)))) {
     Ctx release = c;
     release.ecx = c.esi;
     Push(release, kReturnToHost);
     f_00997820(release);
-    aimDecision.reacquire = !aimDecision.precise && !Rd32(slot);
+    aimDecision.reacquire = !aimDecision.precise && !Rd32(slot) &&
+        (aimDecision.automatic || (deadTouch && touch::firing.load()));
   }
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   if (aimDecision.active && aimDecision.touchscreen && !aimDecision.arrow)
@@ -466,13 +473,16 @@ void hook_00A604E1(Ctx& c) {
 // TEST AL,AL after the game's press check. Only retry on the frame of
 // release. With nobody in range, the normal free-aim path stays available.
 void hook_00A604EF(Ctx& c) {
-  TestFlags8(c, aimDecision.reacquire ? 1 : uint8_t(c.eax));
+  // A touch retry has already used the filtered scan. A second native
+  // retry can choose a bystander after the final hostile disappears.
+  TestFlags8(c, aimDecision.reacquire ? uint8_t(!(aimDecision.touchscreen && touch::touchAssist.load())) : uint8_t(c.eax));
   aimDecision.reacquire = false;
 }
 
 // TEST AL,AL after 00996E00. Never overturn an existing rejection.
 void hook_00998E54(Ctx& c) {
-  const bool skip = (aimDecision.automatic || aimDecision.manual) && DeadPed(c.esi);
+  const bool skip = (aimDecision.automatic || aimDecision.manual ||
+                     (aimDecision.touchscreen && aimDecision.active && touch::touchAssist.load())) && DeadPed(c.esi);
   TestFlags8(c, skip ? 1 : uint8_t(c.eax));
 }
 

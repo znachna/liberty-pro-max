@@ -9,12 +9,12 @@
 #include <TargetConditionals.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "achievements.h"
+#include "ios_display.h"
 #include "launcher_options.h"
 #if !TARGET_OS_TV
 #include "launcher_shader_preparation.h"
@@ -28,38 +28,18 @@ NSString* const kIosResolutionKey = @"IosResolution";  // index into Resolutions
 // 0: 60 (the display's own pace where it shows no more), 1: 40, 2: 30,
 // 3: off (no limiter; the display still paces).
 NSString* const kIosFrameLimitKey = @"IosFrameLimit";
-struct Resolution {
-  int w, h;
-  NSString* title;
-};
-
-bool IsPhone() { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone; }
-
 bool LocalSavesOnly() {
   return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"LPMLocalSavesOnly"] boolValue];
 }
 
-// The resolutions the launcher offers. On an iPhone they are also the
-// display modes the game is given besides the usual ones (IosPhoneDisplay).
-const std::array<Resolution, 4>& Resolutions() {
-  // Match the device's native landscape aspect at every quality level.
-  // The renderer preserves the back buffer's aspect; fixed 4:3 iPad
-  // resolutions therefore leave bars on the iPad's wider display.
+const IosModes& Resolutions() {
   static const auto device = [] {
     const CGSize size = UIScreen.mainScreen.nativeBounds.size;
-    const double width = std::max(size.width, size.height);
-    const double height = std::min(size.width, size.height);
-    const double scales[] = {0.5, 2.0 / 3.0, 5.0 / 6.0, 1.0};
-    std::array<Resolution, 4> result;
-    for (size_t i = 0; i < result.size(); ++i) {
-      const int w = std::max(2, int(width * scales[i]) / 2 * 2);
-      const int h = std::max(2, int(height * scales[i]) / 2 * 2);
-      result[i] = {w, h, [NSString stringWithFormat:@"%d×%d", w, h]};
-    }
-    return result;
+    return IosResolutions(int(size.width), int(size.height));
   }();
   return device;
 }
+
 // GTAIV_FPS_LIMIT for a stored frame limit (0: none). The first choice is
 // 60: no limiter on a 60 Hz screen, which paces the frames itself (as
 // before there were faster screens here), a limiter of 60 on a faster one.
@@ -238,7 +218,8 @@ static NSArray* GameRows() {
 // Graphics: segmented choices (title, key, items).
 static NSArray* GraphicsRows() {
   NSMutableArray* res = [NSMutableArray array];
-  for (const Resolution& r : Resolutions()) [res addObject:r.title];
+  for (const auto& r : Resolutions())
+    [res addObject:[NSString stringWithFormat:@"%d×%d", r.w, r.h]];
   return @[
     @[ @"Resolution", kIosResolutionKey, res ],
     @[ @"Anti-aliasing", kAntiAliasingKey, @[ @"Off", @"SMAA", @"TAA" ] ],
@@ -648,24 +629,16 @@ static NSInteger AaValue(NSInteger seg) { return seg == 1 ? 1 : seg == 2 ? 3 : 0
 
 #endif  // !TARGET_OS_TV
 
-// main.cpp: whether this is an iPhone, and then its resolutions as a
-// display mode list ("WxH,WxH,...").
-bool IosPhoneDisplay(std::string* modes) {
-  if (!IsPhone()) return false;
-  modes->clear();
-  for (const Resolution& r : Resolutions()) {
-    if (!modes->empty()) *modes += ',';
-    *modes += std::to_string(r.w) + 'x' + std::to_string(r.h);
-  }
-  return true;
-}
-
 // main.cpp (iPad, iPhone, Apple TV): the launcher until Play, then the
 // options into the environment; the game's resolution goes on its command
 // line (launcher_args: after the defaults and the player's commandline.txt,
 // so the resolution chosen here wins; game_args.h).
 void RunIosLauncher(std::vector<std::string>* launcher_args) {
   @autoreleasepool {
+#if !TARGET_OS_TV
+    // Configure both tablets and phones before SDL caches display metrics.
+    ConfigureIosDisplay(Resolutions());
+#endif
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     RegisterDefaults(d);
 #if TARGET_OS_TV
@@ -736,7 +709,7 @@ void RunIosLauncher(std::vector<std::string>* launcher_args) {
     const int limit = FrameLimit([d integerForKey:kIosFrameLimitKey]);
     if (limit) setenv("GTAIV_FPS_LIMIT", std::to_string(limit).c_str(), 1);
     const auto& resolutions = Resolutions();
-    const Resolution& r = resolutions[std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, NSInteger(resolutions.size()) - 1)];
+    const auto& r = resolutions[std::clamp<NSInteger>([d integerForKey:kIosResolutionKey], 0, NSInteger(resolutions.size()) - 1)];
     *launcher_args = {"-width", std::to_string(r.w), "-height", std::to_string(r.h)};
 #endif
   }

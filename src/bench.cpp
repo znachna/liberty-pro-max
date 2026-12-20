@@ -26,14 +26,17 @@
 #include "runtime/log.h"
 #include "runtime/runtime.h"
 #include "script_natives.h"
+#include "hook_util.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
 #include "touch_controls.h"
-#include "touch_navigation.h"
+#include "touch_desktop.h"
 #include "touch_hud.h"
+#include "touch_help.h"
+#include "language.h"
 #include "option.h"
 
 #endif
@@ -41,10 +44,14 @@
 namespace recomp::gen {
 
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+bool TouchWebPageShown();
+float TouchWebFrameScale();
 bool TouchVehicleExists(uint32_t handle);
 uint32_t TouchHudItem(uint32_t id);
 bool TouchPlaceNames();
 std::optional<touch::ScreenPoint> TouchDriveSight();
+touch::Barrier TouchBarrier(const Ctx&,touch::WorldPoint,float,float);
+touch::ScreenPoint TouchEnemyDirection(const Ctx&,uint32_t,uint32_t);
 touch::ScreenPoint TouchCoverDirection(touch::ScreenPoint side);
 touch::Candidates TouchCandidates(uint32_t player,const touch::AimOrder& request);
 touch::Equipment GtaivTouchEquipment(uint32_t player);
@@ -116,11 +123,29 @@ bool TouchRadar() {
          Rd32(0x00F30468)!=0x12 && !Rd8(0x0120BF79) && !Rd8(0x011F86D0);
 }
 
-void TouchHelp(bool radar,bool names,bool duplicate) {
+void TouchHelp(bool radar,bool names,bool duplicate,touch::Context* context=nullptr) {
+  static touch::HelpFeed feed;
   // Custom positions are left alone, including when a gamepad takes over.
   const auto item=TouchHudItem(0x011F896C);
-  if (!item) return;
+  if (!item) { feed.current.reset(); return; }
+  // Keep both the game's help and the replacement to the right of the
+  // phone / vehicle camera column. Restore the original margin on handoff.
+  const float x=Float(Rd32(item+0x18));
+  const float target=touch::HelpTextX(context ? context->layout : touch::Menu,radar);
+  if (x!=target && (x==.045f || x==touch::HelpTextX(touch::Foot,true) ||
+                    x==touch::HelpTextX(touch::Road,true))) Wr32(item+0x18,Bits(target));
   const float y=Float(Rd32(item+0x1c));
+  // 008AC5E7 copies the displayed message, 008AD516 draws it. The
+  // script can already be asking for the next one during a crossfade.
+  constexpr uint32_t help=0x00F38668;
+  if (context && !duplicate && touch::OwnHelpY(y) && Rd32(help+0x9A8)==1 && Rd8(item+0x58)) {
+    const touch::CommandText displayed(reinterpret_cast<const char16_t*>(GPtr(help+0x4B0)));
+    const touch::CommandText requested(reinterpret_cast<const char16_t*>(GPtr(help)));
+    const auto text=std::u16string_view(displayed.data);
+    feed.sample(*context,touch::DisplayedHelp(requested.data,text),
+                touch::HelpY(radar,names),Rd32(0x010FC13C)==language::kRussian);
+    duplicate=context->helpReplaced;
+  } else feed.current.reset();
   const auto next=touch::HelpY(radar,names,duplicate);
   if (touch::OwnHelpY(y) && y!=next) Wr32(item+0x1c,Bits(next));
   static const bool check=OptionOn("GTAIV_TOUCH_CHECK",false);
@@ -138,6 +163,17 @@ uint32_t TouchOut(Ctx& c,uint32_t base,uint32_t hash,uint32_t arg) {
   return Rd32(base+kOut);
 }
 
+bool GuardVehicleExit(Ctx& c,uint32_t base,uint32_t car,bool pilot) {
+  const float speed=Float(TouchOut(c,base,0x16DD2D00,car));
+  bool airborne=false;
+  if (pilot && speed<=3.f) {
+    // IS_CAR_IN_AIR_PROPER (00B225D0). Keep the guard if unavailable.
+    const auto fn=natives::Find(c,0x37BF18AC);
+    airborne=!fn || uint8_t(natives::Call(c,base,fn,{car}));
+  }
+  return touch::UnsafeExit(speed,airborne);
+}
+
 void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& flags) {
   using namespace touch;
   const auto car=TouchOut(c,base,0x1B067237,ped);
@@ -149,14 +185,17 @@ void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& f
   const bool bike=model && uint8_t(Native(c,base,0x57F46B33,{model}));
   const bool train=uint8_t(Native(c,base,0x22434C20,{ped}));
   ctx.layout=VehicleRole(model,driver==ped,pilot,bike,train);
+  ctx.watercraft=VehicleRole(model,true,pilot,bike,train)==Boat;
+  ctx.hose=ctx.layout==Road && model==ModelHash("firetruk");
+  ctx.taxiRide=ctx.layout==Transit && !train;
   if ((flags&Ballad) && ctx.layout==Road && model==ModelHash("apc")) flags|=SpecialRide;
   if (pilot && OneOf(model,{"annihilator","buzzard"})) flags|=ArmedPilot;
   if (pilot && model==ModelHash("buzzard")) flags|=Secondary;
   if (ctx.layout==Road && OneOf(model,{"police","police2","noose","fbi","polpatriot","police3","police4"}))
     flags|=CopCar;
   if (ctx.weapon==Weapon::Thrown) flags|=ThrowReady;
-  if (Float(TouchOut(c,base,0x16DD2D00,car))>3.f) flags|=Fast;
-  if (ctx.weapon==Weapon::Gun && Chasing(ctx.layout)) flags|=GunReady;
+  if (GuardVehicleExit(c,base,car,pilot)) flags|=Fast;
+  if (!ctx.hose && ctx.weapon==Weapon::Gun && Chasing(ctx.layout)) flags|=GunReady;
   if (Rd8(0x018CB4D5)) flags|=NoAssist;
 }
 
@@ -215,63 +254,61 @@ void TouchGuide(Ctx& c,uint32_t base,uint32_t player,uint32_t ped,const touch::C
       }
     };
     search(request);
-    if (request.kind==AimOrder::Follow && ((!best.active && switchAfterKill.load()) || best.state.blocked) &&
-        (request.threatsOnly || request.fromFire || protectedBurst.load())) {
+    if (request.kind==AimOrder::Follow && ((!best.active && (switchAfterKill.load() || firing.load())) || best.state.blocked) &&
+        (request.threatsOnly || request.fromFire || protectedBurst.load() || firing.load())) {
       auto next=request;
       next.kind=request.fromFire ? AimOrder::Fire : AimOrder::View;
       next.manual=next.car=false;
-      next.threatsOnly=(request.threatsOnly && !openBurst.load()) || protectedBurst.load();
+      next.threatsOnly=true;
       next.part=Zone::Torso;
       search(next);
     }
     TouchHit(c,base,ped,best.state);
   }
-  chase.finish(request,best);
+  chase.finish(request,best,firing.load() && (flags&CanAct) && request.vehicle==ctx.vehicle && !ctx.phone && !(flags&NoAssist));
 }
 
-uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle,touch::ScreenPoint& cover) {
-  static touch::ScreenPoint side{};
-  // Recheck the short range queries at 5 Hz, not per displayed frame.
-  static uint32_t next=0, oldPed=0, result=0;
-  const uint32_t now=Rd32(0x010FCB6C), matrix=Rd32(ped+0x20);
-  if (!handle || !matrix) { oldPed=0; return 0; }
-  if (oldPed==ped && int32_t(next-now)>0 && next-now<=200) {
-    if (result&touch::CanCover) cover=TouchCoverDirection(side);
-    return result;
-  }
-  next=now+200;
-  oldPed=ped;
+uint32_t NearbyActions(Ctx& c,uint32_t base,uint32_t ped,uint32_t handle,touch::Context& ctx) {
+  static touch::Barrier wall{};
+  static touch::WorldPoint previous{};
+  static float lastX=0,lastY=0;
+  static uint32_t next=0,oldHandle=0,pickNext=0,pickFlags=0;
+  const uint32_t now=Rd32(0x010FCB6C),matrix=Rd32(ped+0x20);
+  if (!handle || !matrix) { oldHandle=0; return 0; }
   const auto X=Rd32(matrix+0x30), Y=Rd32(matrix+0x34), Z=Rd32(matrix+0x38);
-  const float x=Float(X),y=Float(Y),z=Float(Z);
-  result=0;
-  // IS_PED_IN_COVER, then check solid scenery at torso height. Only
-  // the game's RB action can actually enter cover.
-  if (uint8_t(Native(c,base,0x5C825D83,{handle}))) result|=touch::InCover;
-  else {
-    // Reject ground, isolated posts and far corners of the old 3 m box.
-    // Require two nearby spans at torso height on the same side.
-    auto solid=[&](float ax,float ay,float bx,float by) {
-      return uint8_t(Native(c,base,0x5BE1238D,
-              {Bits(ax),Bits(ay),Bits(z+.03f),Bits(bx),Bits(by),Bits(z+.36f),1,1,0,1,0}));
-    };
-    if (solid(x-1.05f,y-1.05f,x+1.05f,y+1.05f)) {
-      side=touch::CoverSide(Float(Rd32(matrix+0x10)),Float(Rd32(matrix+0x14)),
-          [&](float a,float b,float u,float v) { return solid(x+a,y+b,x+u,y+v); });
-      if (side.x || side.y) {
-        result|=touch::CanCover;
-        cover=TouchCoverDirection(side);
-      }
+  const touch::WorldPoint here{Float(X),Float(Y),Float(Z)};
+  const float fx=Float(Rd32(matrix+0x10)),fy=Float(Rd32(matrix+0x14));
+  const bool changed=oldHandle!=handle;
+  oldHandle=handle;
+  uint32_t result=0;
+  if (uint8_t(Native(c,base,0x5C825D83,{handle}))) {
+    result|=touch::InCover;
+    next=now;
+  } else if (!uint8_t(Native(c,base,0x23C15141,{handle}))) {
+    if (changed || next-now>110 || now==next || touch::Distance2(here,previous)>.0225f ||
+        std::hypot(lastX-fx,lastY-fy)>.24f) {
+      next=now+110;
+      previous=here; lastX=fx; lastY=fy;
+      wall=TouchBarrier(c,here,fx,fy);
     }
-  }
+    if (wall.side.x || wall.side.y) {
+      result|=touch::CanCover;
+      ctx.cover=TouchCoverDirection(wall.side);
+      ctx.climb=wall.climb;
+    }
+  } else next=now;
+  if (!changed && pickNext-now<=200 && now!=pickNext) return result|pickFlags;
+  pickNext=now+200;
+  pickFlags=0;
   // ThrownWeaponInfo.xml and the mission prop. A HUD prompt also
   // enables LB for other mission pickups.
   for (auto name : {"CJ_PROC_BRICK","CJ_PROC_BRICK4","CJ_PROC_BRICK5","CJ_PROC_BRICK6","AMB_BRICK"}) {
     if (uint8_t(Native(c,base,0x1F881A88,{X,Y,Z,Bits(2.1f),touch::ModelHash(name)}))) {
-      result|=touch::CanPick|touch::Brick;
+      pickFlags=touch::CanPick|touch::Brick;
       break;
     }
   }
-  return result;
+  return result|pickFlags;
 }
 #endif
 
@@ -324,23 +361,85 @@ void GtaivBloomSettingsFrame(Ctx& c);  // bloom_menu.cpp
 void GtaivTrainerFrame(Ctx& c);  // trainer.cpp
 void GtaivNowPlayingFrame(Ctx& c);  // now_playing.cpp
 
+// PREF_CONTROL_CONFIG belongs to the controller settings menu. Override
+// only the value consumed by the game, never the saved preference.
+namespace {
+constexpr uint32_t kControllerConfig=0x010FC0E4;
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+constexpr uint32_t kLocalPad=0x011D8EA8;
+// -1 until the game has initialized CPad. Bindings and gameplay use the
+// same owner even if UIKit attaches or detaches a pad during a frame.
+std::atomic<int> boundTouch{-1};
+void RefreshTouchBindings(const Ctx& live) {
+  const int bound=boundTouch.load();
+  if (bound<0 || bound==int(touch::overlayActive.load())) return;
+  auto query=live;
+  query.ecx=kLocalPad;
+  CallGuest(query,0x008A5340,{});
+}
+#endif
+void CompareControlConfig(Ctx& c) {
+  auto value=Rd32(kControllerConfig);
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  value=touch::ControlConfig(boundTouch.load()==1,value);
+#endif
+  hook::CmpFlags<4>(c,value,0);
+}
+} // namespace
+
+void hook_008A53BF(Ctx& c) {
+  c.ecx=Rd32(kControllerConfig);
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  if (c.esi==kLocalPad) {
+    const bool active=touch::overlayActive.load();
+    boundTouch=active;
+    c.ecx=touch::ControlConfig(active,c.ecx);
+  }
+#endif
+}
+void hook_007BEA33(Ctx& c) { CompareControlConfig(c); }
+void hook_00A63820(Ctx& c) { CompareControlConfig(c); }
+void hook_00AA5DA4(Ctx& c) { CompareControlConfig(c); }
+void hook_00AA9E9A(Ctx& c) { CompareControlConfig(c); }
+void hook_00AAE165(Ctx& c) { CompareControlConfig(c); }
+void hook_00B4D7D0(Ctx& c) { CompareControlConfig(c); }
+void hook_00C8F42A(Ctx& c) { CompareControlConfig(c); }
+
 // ADD ESP,4 immediately after 005B4B70. TEST BL,BL overwrites the flags.
-// Patch only the frontend mouse sample, never the system mouse or Fire.
+// Route a pointer to the active game interface only. No system mouse events.
 void hook_005B6C3C(Ctx& c) {
   c.esp += 4;
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   touch::MenuPointer::Event event;
-  if (!touch::menuPointer.poll(!touch::loading.load() && Rd8(0x010FC63F) != 0, event)) return;
+  const bool enabled=touch::overlayActive.load() && !touch::loading.load() && !Rd8(0x018CB06C);
+  const bool menu=enabled && Rd8(0x010FC63F);
+  const bool desktop=enabled && !menu && touch::computerActive.load();
+  const bool frontend=touch::menuPointer.poll(menu,event);
+  const bool pointing=touch::browserPointer.poll(touch::computerPointer,desktop,event,
+                                                  desktop ? TouchWebFrameScale() : 1.f);
+  if (!pointing && !frontend) return;
   // 00405CD0 stores the render size and reciprocals used by GET_MOUSE_POSITION.
   const int w = Rd32(0x01752068), h = Rd32(0x01752054);
   if (w < 1 || h < 1 || w > 16384 || h > 16384) return;
-  const int x = touch::Point::pixel(event.point.x,w);
-  const int y = touch::Point::pixel(event.point.y,h);
-  Wr32(0x017945D0, x - int(Rd32(0x017945BC)));
-  Wr32(0x017945C0, y - int(Rd32(0x017945C8)));
-  Wr32(0x017945BC, x);
-  Wr32(0x017945C8, y);
-  const bool map=Rd32(0x010FBF24)==3;
+  const auto pixel=touch::PointerPixels::from(event.point,w,h,int(Rd32(0x017945BC)),
+                                               int(Rd32(0x017945C8)),pointing);
+  Wr32(0x017945D0,pixel.dx);
+  Wr32(0x017945C0,pixel.dy);
+  Wr32(0x017945BC,pixel.x);
+  Wr32(0x017945C8,pixel.y);
+  const bool map=menu && Rd32(0x010FBF24)==3;
+  if (pointing) {
+    // The virtual LB used to enter the café leaves player zero in pad
+    // mode. Select mouse on the hover poll, before the click. These are
+    // the same two mode bytes set by 008A9134/008A918A. Real pad activity
+    // takes ownership again at 008A9221, including the logout button.
+    constexpr uint32_t pad=0x011D8EA8; // 0086A1A0
+    Wr8(pad+0x328C,0);
+    Wr8(pad+0x328D,1);
+    Wr32(0x017945CC,(Rd32(0x017945CC)&~1u) | unsigned(event.down));
+    Wr32(0x017945D4,uint32_t(event.wheel*120));
+    return;
+  }
   if (event.wheel && map) Wr32(0x017945D4,uint32_t(event.wheel*120));
   if (event.waypoint && map) Wr32(0x017945CC,Rd32(0x017945CC)|2u);
   if (event.down) Wr32(0x017945CC, Rd32(0x017945CC) | 1u);
@@ -357,20 +456,35 @@ void f_008A1860(Ctx& c) {
   GtaivAchievementVehicleFrame(c);
   GtaivNowPlayingFrame(c);
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  RefreshTouchBindings(c);
   // Refresh the action button soon after a weapon switch or leaving a car.
   static uint32_t touch_frames = 0;
   static touch::JumpState descent;
+  static touch::CabPassenger cabPassenger;
+  static touch::Finder finder;
+  static touch::RingState ringing;
+  static touch::ComputerSession terminal;
+  static touch::PhaseMemory phase;
   static uint32_t descentOwner=0;
   // The title frontend can transiently report active while the load
   // artwork is still up. Always let the load flag win.
   const bool load = Rd8(0x018CB06C) != 0;
   if (load || touch::Busted(Rd32(0x0112D778))) {
     descent={};
+    phase={};
+    cabPassenger={};
+    finder={};
+    ringing={};
+    terminal={};
+    touch::preparedHelp=0;
+    touch::computerActive=touch::computerPressed=false;
+    touch::computerPointer.cancel();
+    touch::menuLabel=touch::captureLabel=touch::answerLabel=touch::hangUpLabel=false;
     touch::loading = true;
     touch::chase.issue();
     GtaivTouchScene(c,0,false);
   } else if (++touch_frames % 3 == 0 || touch::loading.load() ||
-             touch::meleeHeld.load() || touch::aiming.load() || touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
+             touch::computerActive.load() || touch::computerPressed.load() || touch::firing.load() || touch::meleeHeld.load() || touch::aiming.load() || touch::phoneInput.load() || touch::chase.read().kind!=touch::AimOrder::Idle) {
     const uint32_t eax = c.eax, ebx = c.ebx, esi = c.esi, edi = c.edi, ebp = c.ebp;
     const uint32_t esp = c.esp;
     const uint32_t player_ped = CallGuest(c, kFindPlayerPed, {});
@@ -388,6 +502,7 @@ void f_008A1860(Ctx& c) {
     // checks it before drawing the phone, including incoming calls.
     const bool phone = in_game && Rd8(0x01792CB5);
     bool in_vehicle = false, menu = Rd8(0x010FC63F) != 0, call = false, controls = false;
+    bool hasPrompt=false;
     uint32_t touchPlayerHandle=0, touchBase=0;
     if (in_game) {
       c.esp -= kSize;
@@ -407,26 +522,39 @@ void f_008A1860(Ctx& c) {
       if (!menu && touch::overlayActive.load()) {
         const bool radar=TouchRadar();
         if (radar) flags|=touch::Radar;
-        TouchHelp(radar,TouchPlaceNames(),save && !in_vehicle && !phone);
         if (Rd32(0x011FD3F4) || Rd8(0x011FD40C)) flags|=touch::Messages;
         ctx.layout=in_vehicle ? touch::Vehicle : touch::Foot;
         const bool scene=uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
         controls=!phone && !save && !scene && handle && uint8_t(Native(c,base,IS_PLAYER_CONTROL_ON,{player}));
+        const touch::CommandText decoded(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
+        hasPrompt=decoded.data[0]!=0;
+        const bool logout=touch::LogoutPrompt(decoded.data);
+        // Seated scripts can take away walking or enter a scripted camera.
+        // Only an explicit localized get-up prompt authorizes the action.
+        if (handle && !in_vehicle && !save && !phone && !Rd8(0x018CB4D5)) {
+          const auto cue=touch::HelpCue(decoded.data);
+          if (touch::StandCue(cue) || (modern && !scene)) ctx.cue=cue;
+        }
         if (modern) {
           flags|=touch::EpisodeFlags(Rd32(0x0112D754),modern,Rd8(0x018CB4D5));
           if (scene) ctx.layout=touch::Scene;
           else if (handle && in_vehicle) TouchRole(c,base,handle,ctx,flags);
           else if (Rd32(0x0120A680)) {
+            ctx.session=touch::activitySession.load();
             ctx.activity=touch::currentActivity.load();
             ctx.layout=touch::ScriptPanel(flags,ctx.activity);
           }
           else if (handle && uint8_t(Native(c,base,0x75D21B78,{handle}))) ctx.layout=touch::Swim;
-          if (!scene) flags|=touch::Hints(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
-          if (ctx.slot==6) flags|=touch::Scope;
+          if (!scene) {
+            if (!logout) flags|=touch::Hints(decoded.data);
+            if (in_vehicle && !save && !phone) ctx.cue=touch::HelpCue(decoded.data);
+          }
+          if (!scene) cabPassenger.update(ctx,flags,phone ? u"" : decoded.data);
         }
         if (!modern && in_vehicle && handle) {
           const auto ride=TouchOut(c,base,0x1B067237,handle);
-          if (TouchVehicleExists(ride) && Float(TouchOut(c,base,0x16DD2D00,ride))>3.f)
+          if (TouchVehicleExists(ride) &&
+              GuardVehicleExit(c,base,ride,uint8_t(Native(c,base,0x0FC40275,{handle}))))
             flags|=touch::Fast;
         }
         if (modern && !scene && !phone && !save && handle &&
@@ -436,10 +564,7 @@ void f_008A1860(Ctx& c) {
         }
         std::u16string_view prompt;
         if ((flags&(touch::Lost|touch::Ballad)) && !scene && !save && !phone) {
-          const auto* text=reinterpret_cast<const char16_t*>(GPtr(0x00F38668));
-          size_t length=0;
-          while (length<600 && text[length]) ++length;
-          prompt={text,length};
+          prompt=decoded.data;
           if (ctx.layout==touch::EpisodeActivity) ctx.activity=touch::EpisodePrompt(ctx.activity,prompt);
         }
         if ((flags&touch::Lost) && ctx.layout==touch::Bike && (equipment.current==1 || touch::BatCue(prompt)))
@@ -457,6 +582,10 @@ void f_008A1860(Ctx& c) {
               const auto altitude=Float(TouchOut(c,base,0x79973C5A,handle)); // GET_CHAR_HEIGHT_ABOVE_GROUND
               const bool air=uint8_t(Native(c,base,0x23C15141,{handle})); // IS_CHAR_IN_AIR
               if (descent.sample(equipment.pack,air,altitude,cue)) {
+                ctx.falling=touch::FreeFallCue(prompt);
+                if (ctx.falling) descent.canopy=false;
+                else descent.canopy |= touch::CanopyCue(prompt);
+                ctx.canopy=descent.canopy;
                 ctx.layout=touch::Parachute;
                 ctx.activity=touch::ActivityType::Generic;
                 controls=false;
@@ -464,13 +593,38 @@ void f_008A1860(Ctx& c) {
             }
           } else descent={};
         } else descent={};
+        if (ctx.layout==touch::Foot && ctx.slot==6) {
+          flags|=touch::Scope;
+          if (controls) {
+            // Camera manager lookup used by the original reticle (004A8E31).
+            // Slot 6 alone does not mean the scope is up with Extended Sniper.
+            Ctx query=c;
+            query.ecx=0x00F488E8;
+            ctx.optic=CallGuest(query,0x009DF560,{})!=0;
+          }
+        }
+        if (controls && (ctx.layout==touch::Foot || ((flags&touch::CopCar) && !(flags&touch::Fast)))) {
+          ctx.computerUse=decoded.data[0] && touch::ComputerPrompt(decoded.data,in_vehicle);
+          if (ctx.computerUse) {
+            flags|=touch::PromptLB;
+            if (in_vehicle) flags&=~(touch::GunReady|touch::ThrowReady);
+          }
+        }
+        if (!scene && !phone && !save && handle && !(flags&touch::Disabled)) {
+          const bool html=TouchWebPageShown();
+          ctx.web=html && !in_vehicle && !logout && !controls;
+          if (ctx.web) ctx.webScale=TouchWebFrameScale();
+          ctx.computer=terminal.sample(Rd32(0x010FCB6C),true,html,
+                                       touch::computerPressed.exchange(false),controls);
+          if (ctx.computer) controls=false;
+        }
         if (controls) {
           flags|=touch::CanAct;
           flags|=equipment.buttons(in_vehicle,flags&touch::Ballad);
           if (ctx.layout==touch::Foot) {
             if (modern && weapon==touch::Weapon::Melee && uint8_t(Native(c,base,0x68855BE7,{handle})))
               flags|=touch::InFight;
-            flags|=NearbyActions(c,base,player_ped,handle,ctx.cover);
+            flags|=NearbyActions(c,base,player_ped,handle,ctx);
             if (weapon==touch::Weapon::Object) flags&=~(touch::CanPick|touch::Brick);
             else if (touch::PickupPrompt(reinterpret_cast<const char16_t*>(GPtr(0x00F38668))))
               flags|=touch::CanPick;
@@ -478,38 +632,87 @@ void f_008A1860(Ctx& c) {
         }
       }
     }
+    if (!ctx.computer && (!in_game || menu || phone || save || ctx.layout==touch::Scene ||
+                          !touch::overlayActive.load() || (flags&touch::Disabled))) {
+      // Login and police screens may have no HTML viewport to rediscover
+      // on resume. Never retain a pending use across the pause menu.
+      if (menu && in_game && touch::overlayActive.load() && terminal.inside)
+        terminal.armed=false;
+      else terminal={};
+      touch::computerPressed=false;
+    }
+    touch::computerActive=ctx.computer;
     if (!in_game || !touch::overlayActive.load()) descent={};
     if (in_game && (menu || !touch::overlayActive.load())) {
       const auto item=TouchHudItem(0x011F896C);
-      if (item && Float(Rd32(item+0x1c))==touch::HelpY(false,false,true))
+      if (item && (Float(Rd32(item+0x1c))==touch::HelpY(false,false,true) ||
+                   Float(Rd32(item+0x18))==touch::HelpTextX(touch::Foot,true) ||
+                   Float(Rd32(item+0x18))==touch::HelpTextX(touch::Road,true)))
         TouchHelp(true,false,false);
     }
-    // Phone audio object shared by start (008042F0) and stop (00804370).
-    // Treat it only as a signal to isolate the two call keys. It cannot
-    // distinguish incoming and outgoing calls or open the UI by itself.
-    ctx.phoneSignal=phone && !menu && Rd32(0x0115C760+0x3AB0)!=0;
-    ctx.phone=phone; ctx.call=call; ctx.save=save && ctx.layout==touch::Foot;
+    // Start and stop share the phone audio object (008042F0, 00804370).
+    const bool canRing=phone && !menu && touch::overlayActive.load() &&
+                       !(flags&touch::Disabled) && ctx.layout!=touch::Scene;
+    ctx.phoneSignal=ringing.sample(Rd32(0x010FCB6C),canRing,call,
+                                  canRing && Rd32(0x0115C760+0x3AB0)!=0,
+                                  touch::answerLabel.exchange(false),touch::hangUpLabel.exchange(false));
+    ctx.photo=finder.observe(Rd32(0x010FCB6C),phone && !menu && !call && !ctx.phoneSignal &&
+                             !(flags&touch::Disabled) && ctx.layout!=touch::Scene,
+                             touch::captureLabel.exchange(false));
+    const bool menuKey=touch::menuLabel.exchange(false);
+    ctx.phoneMenu=menuKey && canRing && !ctx.photo && !ctx.phoneSignal && !call;
+    ctx.phone=phone; ctx.call=call && !ctx.phoneSignal; ctx.save=save && ctx.layout==touch::Foot;
     if (menu || !in_game) ctx.layout=touch::Menu;
+    if (modern && in_game && !menu && touch::overlayActive.load() && !Rd8(0x018CB4D5)) {
+      phase.update(ctx,flags,touchPlayerHandle,Rd32(0x010FCB6C),hasPrompt);
+      if (ctx.cue==touch::Cue::Hotwire) flags&=~(touch::GunReady|touch::ThrowReady);
+      if (ctx.layout==touch::Bike && (flags&touch::Lost) &&
+          (ctx.cue==touch::Cue::BatTrigger || ctx.cue==touch::Cue::BatCamera))
+        flags=(flags|touch::SpecialRide)&~(touch::GunReady|touch::ThrowReady);
+      if ((flags&touch::Lost) && ctx.cue==touch::Cue::PipeAttack && touch::Chasing(ctx.layout))
+        flags|=touch::PromptLB;
+      touch::ScriptControls(ctx,flags);
+    } else phase={};
     if (menu && Rd32(0x010FBF24)==3) flags|=touch::CityMap;
-    if (in_game && !menu && modern && touch::overlayActive.load())
+    if (in_game && !ctx.computer && !menu && modern && touch::overlayActive.load())
       TouchGuide(c,touchBase,player_ped,touchPlayerHandle,ctx,flags);
     else touch::chase.issue();
     static const bool check=OptionOn("GTAIV_TOUCH_CHECK",false);
     static uint32_t lastFlags=~0u,lastSlot=~0u;
     static auto lastRole=touch::LayoutCount;
-    if (check && (lastFlags!=flags || lastSlot!=ctx.slot || lastRole!=ctx.layout)) {
+    static touch::TaxiPanel lastCab{};
+    static auto lastCue=touch::Cue::None;
+    static unsigned lastOwner=0;
+    static uint32_t lastSession=0;
+    static bool retained=false;
+    const unsigned owner=ctx.taxiRide | (ctx.computerUse<<1) | (ctx.hose<<2) |
+                         (ctx.falling<<3) | (ctx.canopy<<4) | (unsigned(ctx.activity)<<5);
+    if (check && (lastFlags!=flags || lastSlot!=ctx.slot || lastRole!=ctx.layout ||
+                  lastCab!=ctx.cab || lastCue!=ctx.cue || lastOwner!=owner ||
+                  lastSession!=ctx.session || retained!=ctx.retained)) {
+      retained=ctx.retained;
+      lastSession=ctx.session;
+      std::fprintf(stderr,"touch: session=%u source=%s phase=%d seat=%d\n",lastSession,
+                   retained ? "retained" : hasPrompt ? "hud" : "game",int(ctx.cue),int(ctx.layout));
+      lastCab=ctx.cab;
+      lastCue=ctx.cue;
+      lastOwner=owner;
       lastFlags=flags;
       lastSlot=ctx.slot;
       lastRole=ctx.layout;
       std::fprintf(stderr,"touch: hud=%08x role=%d slot=%u weapon=%d controls=%d vehicle=%d\n",flags,
                    int(ctx.layout),ctx.slot,int(weapon),int(controls),int(in_vehicle));
+      std::fprintf(stderr,"touch: cue=%d taxi=%d known=%d address=%d hurry=%d skip=%d terminal=%d "
+                          "water=%d fall=%d canopy=%d activity=%d\n",
+                   int(ctx.cue),ctx.taxiRide,ctx.cab.known,ctx.cab.choosing,ctx.cab.hurry,ctx.cab.skip,
+                   ctx.computerUse,ctx.hose,ctx.falling,ctx.canopy,int(ctx.activity));
     }
     const bool onFoot=ctx.layout==touch::Foot || ctx.layout==touch::Swim;
     GtaivTouchScene(c,controls && onFoot ? player_ped : 0,ctx.layout==touch::Foot && equipment.tapAim());
     ctx.car=touch::world.nearby();
     if (controls && ctx.layout==touch::Foot && touch::touchAssist.load() && !Rd8(0x018CB4D5)) {
       const bool gun=weapon==touch::Weapon::Gun && touch::aiming.load();
-      if ((gun && (flags&touch::InCover)) || ((flags&touch::Scope) && touch::aiming.load()))
+      if ((gun && ((flags&touch::InCover) || touch::freeAim.load())) || ((flags&touch::Scope) && touch::aiming.load()))
         ctx.focus=TouchSoftFocus(c,player_ped,flags&touch::Scope);
       else if (gun || (weapon==touch::Weapon::Melee && touch::meleeHeld.load()))
         ctx.focus=TouchFootFocus(c,player_ped,gun);
@@ -518,7 +721,28 @@ void f_008A1860(Ctx& c) {
     if (modern && onFoot && controls && TouchVehicleExists(ctx.car.handle)) {
       const auto model=TouchOut(c,touchBase,0x5FF84497,ctx.car.handle);
       if (touch::OneOf(model,{"taxi","taxi2","cabby","rom"})) flags|=touch::Taxi;
+      // Query only the validated handle chosen for the entry arrow.
+      if (model) {
+        const bool heli=uint8_t(Native(c,touchBase,0x62EA75E0,{model}));
+        const bool bike=uint8_t(Native(c,touchBase,0x57F46B33,{model}));
+        ctx.boarding=touch::VehicleRole(model,true,heli,bike,false);
+      }
     }
+    if (in_game && !menu && touch::overlayActive.load()) {
+      const bool allow=!ctx.computer && !(flags&touch::Disabled);
+      const bool staleLogout=!ctx.computer && touch::LogoutPrompt(
+          reinterpret_cast<const char16_t*>(GPtr(0x00F38668+0x4B0)));
+      TouchHelp(flags&touch::Radar,TouchPlaceNames(),staleLogout || (save && !in_vehicle && !phone),
+                allow ? &ctx : nullptr);
+    }
+    ctx.trainerAvailable=in_game && !menu && !phone && !ctx.computer && !save &&
+        !Rd8(0x018CB4D5) && (flags&touch::CanAct) && !(flags&touch::Disabled) &&
+        (ctx.layout==touch::Foot || ctx.layout==touch::Swim || touch::Driver(ctx.layout) ||
+         ctx.layout==touch::Pilot || ctx.layout==touch::Vehicle);
+    if (controls && modern && in_game && !menu && !ctx.computer && !(flags&touch::Disabled) &&
+        touch::fireBearingRequested.load() && touch::overlayActive.load() && !Rd8(0x018CB4D5) &&
+        (ctx.layout==touch::Foot || touch::CombatRole(ctx.layout,flags)))
+      ctx.enemy=TouchEnemyDirection(c,player_ped,ctx.vehicle);
     ctx.hud=flags;
     ctx.melee=controls && ctx.layout==touch::Foot && ctx.slot==0 &&
               TouchCanKick(player_ped);

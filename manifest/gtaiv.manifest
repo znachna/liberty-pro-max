@@ -606,6 +606,15 @@ hook 007C9685 007C968A   # the profile's language read back: one the game can us
 hook 007C7A29 007C7A5A   # language menu step: Russian in the cycle with Russian on
 hook 004A20E3 004A20E6   # Russian text scale: by the loaded text's region letter with Russian on
 hook 004063D2 004063D6   # keep running without focus (option, off)
+# iPad touch owns Standard. Do not override the stored controller preference.
+hook 008A53BF 008A53C5   # CPad setup, player zero only
+hook 007BEA33 007BEA3A   # control diagram
+hook 00A63820 00A63827   # aiming task
+hook 00AA5DA4 00AA5DAB
+hook 00AA9E9A 00AA9EA1
+hook 00AAE165 00AAE16C
+hook 00B4D7D0 00B4D7D7   # script control scheme
+hook 00C8F42A 00C8F431
 hook 005B6C3C 005B6C3F   # touch menu pointer after mouse polling, before the frontend reads it
 hook 00865ADE 00865AE1   # menus: right click goes back
 hook 008661B9 008661BC
@@ -696,6 +705,10 @@ hook 004CCC57 004CCC5C   # web pages: orthographic window by the screen's aspect
 replace 0089DF30 ApplyWidescreenFormat   # web pages: stretched 2D in a 16:9 frame
 replace 00B4D880 Native_GET_MOUSE_POSITION
 replace 004BEDF0 Native_GET_WEB_PAGE_LINK_AT_POSN
+replace 00B09D60 Touch_GetTexture
+replace 00B09080 Touch_DrawSprite
+replace 00B090D0 Touch_DrawTopSprite
+replace 00B4D230 Touch_GetMouseInput
 hook 00A63C90 00A63C98   # rain lighting from visualsettings.dat
 hook 00A63CAD 00A63CBB
 hook 00A63CC0 00A63CCE

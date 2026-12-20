@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <sstream>
 #include <locale>
@@ -7,6 +9,45 @@
 #include <string_view>
 
 namespace touch {
+// UIKit publishes one offset for the entire lower-right race readout.
+// Use the actual disc frames (including safe area and editor overrides).
+inline std::atomic<float> raceShift{0};
+inline float PedalClearance(double left,double top,double right,double bottom) {
+  if (top>.96 || bottom<.79 || right<.80 || left>.96) return 0;
+  return float(std::clamp(.965-left,0.,.35));
+}
+
+// The game submits the large digit, small ordinal, total and clock in
+// separate runs. Keep shadows, separators and split digits on the same grid.
+inline bool RaceRun(std::u16string_view text) {
+  if (text.empty() || text.size()>32) return false;
+  char16_t plain[16];
+  size_t n=0;
+  for (size_t i=0;i<text.size();++i) {
+    auto ch=text[i];
+    if (ch==u'~') {
+      auto end=text.find(u'~',i+1);
+      if (end==text.npos) return false;
+      i=end;
+      continue;
+    }
+    if (ch==u' ') continue;
+    if (n==std::size(plain)) return false;
+    plain[n++]=ch>=u'a' && ch<=u'z' ? ch-32 : ch;
+  }
+  if (!n) return false;
+  std::u16string_view s(plain,n);
+  auto first=s.find_first_not_of(u"0123456789:/.,");
+  if (first==s.npos) return true;
+  const auto suffix=s.substr(first);
+  // The Russian GXT also uses a remapped font code after the hyphen.
+  if (suffix==u"ST" || suffix==u"ND" || suffix==u"RD" || suffix==u"TH" ||
+      suffix==u"ER" || suffix==u"E" || suffix==u"º" || suffix==u"°" ||
+      (suffix.front()==u'-' && suffix.size()<=3 && suffix.back()>=0x80)) return true;
+  // Localized lap label and count, e.g. "LAP 1/3".
+  return s.find(u'/')!=s.npos && s.find_first_of(u"0123456789")!=s.npos;
+}
+
 // Leave the map's message icon and both name rows unobstructed. Moving
 // duplicate help offscreen keeps its original string available to scripts.
 constexpr float HelpY(bool radar,bool names=false,bool duplicate=false) {

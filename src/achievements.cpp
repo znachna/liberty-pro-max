@@ -23,6 +23,7 @@
 
 #include "option.h"
 
+#include "touch_trainer.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -923,7 +924,7 @@ std::vector<EnumItem> CurrentUnlocked(uint32_t start, uint32_t count) {
 bool RecordUnlock(uint32_t id) {
   // Not while the trainer is on: god mode or a spawned car would earn them.
   static const bool trainer = OptionOn("GTAIV_TRAINER", false);
-  if (!Enabled() || trainer || id == 0) return false;
+  if (!Enabled() || trainer || touch::trainer.enabled.load() || id == 0) return false;
   std::lock_guard<std::mutex> lock(g_mu);
   Store store = Store::Load(DefaultPath());
   const int64_t now = static_cast<int64_t>(std::time(nullptr));

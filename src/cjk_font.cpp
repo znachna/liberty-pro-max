@@ -47,6 +47,13 @@
 
 #include "hook_util.h"
 #include "option.h"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+#include "touch_controls.h"
+#include "touch_hud.h"
+#endif
 #include "runtime/lifted.h"
 #include "runtime/runtime.h"
 
@@ -147,7 +154,25 @@ uint8_t FontForString(uint32_t str) {
 // 0088A1ED `mov cl, [00F3813D]`, the font PrintString is about to bind: cl
 // is that id, and the string it draws is at [esp+0x18].
 void hook_0088A1ED(Ctx& c) {
-  c.ecx = (c.ecx & ~0xFFu) | FontForString(Rd32(c.esp + 0x18));
+  const auto str=Rd32(c.esp + 0x18);
+  c.ecx = (c.ecx & ~0xFFu) | FontForString(str);
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  const float shift=touch::raceShift.load(std::memory_order_relaxed);
+  if (!shift || !touch::overlayActive || touch::loading) return;
+  // 0088A167 loops for every glyph. Only the first follows a complete
+  // aligned style header (0088A193). Read within this draw batch only.
+  if (str%4 || str<0x38 || str-0x38<Rd32(c.ebp+8) || Rd32(str-0x38)!=0x31337FAD) return;
+  const float x=hook::RdF32(c.esp+0x10), y=hook::RdF32(c.esp+0x14);
+  if (!(x>=.785f && x<=.965f && y>=.79f && y<=.96f)) return;
+  const auto end=Rd32(c.ebp+0xC);
+  if (end<=str) return;
+  const auto limit=std::min<uint32_t>((end-str)/2,33);
+  const auto* s=reinterpret_cast<const char16_t*>(GPtr(str));
+  const auto* stop=std::char_traits<char16_t>::find(s,limit,0);
+  // Move the local draw cursor only. Preserve the game's text, style
+  // and measurements for the next submission and physical controllers.
+  if (stop && touch::RaceRun({s,size_t(stop-s)})) hook::WrF32(c.esp+0x10,x-shift);
+#endif
 }
 
 // 00884BC0 `sub esp, 0x24`, the string-width function: its string argument

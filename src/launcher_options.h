@@ -365,7 +365,7 @@ inline NSArray<NSArray<NSString*>*>* TouchExtras() {
     @[@"Aim in vehicles (single player)", @"TouchChase"],
     @[@"Vehicle target indicator only", @"TouchPreview"],
     @[@"Slide from gas to fire on a locked target", @"TouchCombo"],
-    @[@"Extra fire button above gas", @"TouchSecondFire"],
+    @[@"Right fire buttons in vehicles", @"TouchSecondFire"],
     @[@"High contrast touch icons", @"TouchInk"]
   ];
 }

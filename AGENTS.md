@@ -25,3 +25,22 @@
 - Maintain the [touch test matrix](docs/touch-tests.md) for iPad changes. Test loss
   of input and recovery. Separate automated checks from tests performed on a device.
 - Keep game files, device reports, signing material and save backups out of Git.
+
+## Verify touch commands before shipping
+
+- For every changed touch action, trace the native command from the game's
+  own prompts and actual input consumer through the active control profile.
+  Record the evidence and expected output in docs/touch-tests.md before coding.
+  An icon, a generic controller diagram or another vehicle's binding alone
+  is insufficient. Split the matrix by model, seat, episode, state and
+  control scheme wherever the command or availability differs.
+- Use one binding decision for input and hints, including remapping. Check
+  the final virtual pad button or axis after remapping, plus release, loss
+  of focus, mode changes and an unsupported or conflicting action. For
+  pointer input, check the hit point and press/release observed by the
+  game. A layout or visibility test alone does not verify an action.
+- Make each reported failure a regression test. Derive its expectation
+  independently of the implementation. For example, Annihilator guns and
+  Buzzard rockets use VEH_ATTACK2, while Buzzard guns use VEH_HANDBRAKE_ALT.
+  Keep automated results separate from device verification. Report the
+  observed in-game effect on the relevant model or mark it unverified.

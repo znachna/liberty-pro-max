@@ -11,10 +11,9 @@
 // wanted star, F7 wanted cleared, F8 the next car of a short list,
 // F9 healed and car fixed.
 //
-// Off unless GTAIV_TRAINER is on (the launcher's Extras); Mac only: iPad,
-// iPhone and Apple TV have no F keys, and there it is never on. While it is
-// on, local achievements are not recorded (achievements.cpp).
-//
+// Mac uses Extras. On iOS the first explicit F4 tap enables the trainer
+// for this process. Both modes stop local achievement recording.
+
 // Natives are called the way bench.cpp calls them (script_natives.h).
 // Hashes are the 1.0.8.0 ones (gtac_sco natives32.h). The handlers below are
 // the manifest's (replace lines), each calling the lifted original first.
@@ -38,6 +37,7 @@
 #include "runtime/lifted.h"
 #include "runtime/log.h"
 #include "option.h"
+#include "touch_trainer.h"
 #include "runtime/runtime.h"
 #include "script_natives.h"
 
@@ -61,7 +61,9 @@ void f_00B4D9F0_lifted(Ctx& c);  // IS_KEYBOARD_KEY_JUST_PRESSED
 namespace {
 
 bool On() {
-#if TARGET_OS_IPHONE
+#if TARGET_OS_IOS && !TARGET_OS_TV
+  return touch::trainer.enabled.load() && !Rd8(0x018CB4D5);
+#elif TARGET_OS_IPHONE
   return false;
 #else
   static const bool on = OptionOn("GTAIV_TRAINER", false);
@@ -770,14 +772,45 @@ void KeepOn() {
     if (const uint32_t car = CurrentCar()) CarGod(car, true);
 }
 
+#if TARGET_OS_IOS && !TARGET_OS_TV
+void TouchMenuFrame() {
+  auto& ui=touch::trainer;
+  g.menu=ui.open.load();
+  if (!g.menu) return;
+  touch::TrainerBridge::Tap tap;
+  unsigned generation;
+  if (!ui.next(tap,generation)) return;
+  if (tap.row==-1) g.pages={kMain};
+  else if (tap.row==-2) {
+    if (g.pages.size()>1) g.pages.pop_back();
+    else { ui.close(); g.menu=false; return; }
+  } else {
+    const auto rows=PageItems(g.pages.back());
+    if (tap.row>=0 && size_t(tap.row)<rows.size()) {
+      const auto& row=rows[tap.row];
+      if (row.page>=0) g.pages.push_back(row.page);
+      else if (row.act) row.act(tap.dir);
+    }
+  }
+  const int page=g.pages.back();
+  touch::TrainerBridge::Page next{0,page,PageTitle(page),{}};
+  for (const auto& item:PageItems(page)) next.rows.push_back({item.label,item.value});
+  ui.publish(generation,std::move(next));
+}
+#endif
+
 void Frame() {
   g.player = N(CONVERT_INT_TO_PLAYERINDEX, {N(GET_PLAYER_ID, {})});
   Wr32(Out(0), 0);
   N(GET_PLAYER_CHAR, {g.player, Out(0)});
   g.ped = OutVal(0);
   if (!g.ped) return;
+#if TARGET_OS_IOS && !TARGET_OS_TV
+  TouchMenuFrame();
+#else
   MenuFrame();
   if (!g.menu) QuickKeys();
+#endif
   SpawnTick();
   KeepOn();
 }
@@ -818,7 +851,13 @@ template <void (*Original)(Ctx&)>
 void NoInputWhileMenu(Ctx& c) {
   const uint32_t ctx = Rd32(c.esp + 4);
   Original(c);
-  if (On() && g.menu) Wr32(Rd32(ctx), 0);
+  if (On() &&
+#if TARGET_OS_IOS && !TARGET_OS_TV
+      touch::trainer.open.load()
+#else
+      g.menu
+#endif
+      ) Wr32(Rd32(ctx), 0);
 }
 
 }  // namespace

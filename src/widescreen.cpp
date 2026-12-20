@@ -25,6 +25,7 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IOS && !TARGET_OS_TV
 #include "touch_controls.h"
+#include "touch_desktop.h"
 #endif
 #endif
 #include "option.h"
@@ -37,6 +38,10 @@ void f_007F2630_lifted(Ctx& c);
 void f_0089DF30_lifted(Ctx& c);
 void f_00B4D880_lifted(Ctx& c);
 void f_004BEDF0_lifted(Ctx& c);
+void f_00B09D60_lifted(Ctx& c);
+void f_00B09080_lifted(Ctx& c);
+void f_00B090D0_lifted(Ctx& c);
+void f_00B4D230_lifted(Ctx& c);
 
 namespace {
 
@@ -309,6 +314,72 @@ float Mid(float x, float scale) { return 0.5f + (x - 0.5f) * scale; }
 
 }  // namespace
 
+bool TouchWebPageShown() { return WebPageShown(); }
+float TouchWebFrameScale() { return WebFrameScale(); }
+
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+static bool TouchWebCursor(touch::Point& p,bool activeOnly) {
+  return touch::computerActive.load() && touch::overlayActive.load() &&
+         !touch::loading.load() && !Rd8(0x010FC63F) && !Rd8(0x018CB06C) &&
+         touch::computerPointer.position(p,activeOnly);
+}
+#endif
+
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+static touch::BrowserTextures desktopTextures;
+#endif
+
+void f_00B09D60(Ctx& c) {
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  const auto ctx=Rd32(c.esp+4);
+  const auto name=Rd32(Rd32(ctx+8)+4);
+  char texture[16]={};
+  if (name) for (unsigned i=0;i<sizeof(texture)-1;++i) {
+    unsigned char ch=Rd8(name+i);
+    if (!ch) break;
+    texture[i]=ch>='A' && ch<='Z' ? ch+32 : ch;
+  }
+  f_00B09D60_lifted(c);
+  desktopTextures.remember(Rd32(Rd32(ctx)),texture);
+#else
+  f_00B09D60_lifted(c);
+#endif
+}
+
+template<void (*Draw)(Ctx&)>
+static void DesktopSprite(Ctx& c) {
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  if (touch::computerActive.load() && touch::overlayActive.load() &&
+      !touch::loading.load() && !Rd8(0x010FC63F) && !Rd8(0x018CB06C)) {
+    const auto args=Rd32(Rd32(c.esp+4)+8);
+    if (desktopTextures.cursor(Rd32(args))) {
+      touch::browserPointer.observe(RdF32(args+4),RdF32(args+8),RdF32(args+12),RdF32(args+16));
+      c.esp+=4; // void native. Skip only the computer pointer sprite.
+      return;
+    }
+  }
+#endif
+  Draw(c);
+}
+void f_00B09080(Ctx& c) { DesktopSprite<f_00B09080_lifted>(c); }
+void f_00B090D0(Ctx& c) { DesktopSprite<f_00B090D0_lifted>(c); }
+
+void f_00B4D230(Ctx& c) {
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  const auto x=Rd32(c.esp+4),y=Rd32(c.esp+8);
+  f_00B4D230_lifted(c);
+  touch::Point p{};
+  if (x && y && TouchWebCursor(p,true)) {
+    int dx=0,dy=0;
+    touch::browserPointer.step(touch::WebPoint::script(p,WebFrameScale()),RdF32(0x010FCB74),dx,dy);
+    Wr32(x,uint32_t(dx));
+    Wr32(y,uint32_t(dy));
+  }
+#else
+  f_00B4D230_lifted(c);
+#endif
+}
+
 // The page's orthographic window (left, right, bottom, top, near, far on
 // the stack; call 4149A0): [-1/6, 7/6] across for 16:9 (left 0 for 4:3).
 void hook_004CCC57(Ctx& c) {
@@ -343,7 +414,19 @@ void f_0089DF30(Ctx& c) {
 void f_00B4D880(Ctx& c) {
   const uint32_t x = Rd32(c.esp + 4);
   const float scale = WebFrameScale();
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  const uint32_t y=Rd32(c.esp+8);
+#endif
   f_00B4D880_lifted(c);
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  touch::Point cursor{};
+  if (TouchWebCursor(cursor,false)) {
+    const auto script=touch::WebPoint::script(cursor,scale);
+    if (x) WrF32(x,script.x);
+    if (y) WrF32(y,script.y);
+    return;
+  }
+#endif
   if (scale != 1.0f && x) WrF32(x, std::clamp(0.5f + (RdF32(x) - 0.5f) / scale, 0.0f, 1.0f));
 }
 
@@ -351,6 +434,18 @@ void f_00B4D880(Ctx& c) {
 // the screen, where the page is projected.
 void f_004BEDF0(Ctx& c) {
   const float scale = WebFrameScale();
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  // During a touch the script may still supply its previous cursor.
+  // Pick the link at the same game sample as the press. Never redirect
+  // unrelated script queries while the mouse is idle.
+  touch::Point cursor{};
+  if (TouchWebCursor(cursor,true)) {
+    const auto screen=touch::WebPoint::script(cursor,scale).screen(scale);
+    WrF32(c.esp+8,screen.x);
+    WrF32(c.esp+12,screen.y);
+    return f_004BEDF0_lifted(c);
+  }
+#endif
   if (scale != 1.0f) WrF32(c.esp + 8, Mid(RdF32(c.esp + 8), scale));
   f_004BEDF0_lifted(c);
 }

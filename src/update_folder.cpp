@@ -41,6 +41,10 @@
 
 #if defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IOS && !TARGET_OS_TV
+#include "touch_controls.h"
+#endif
 #endif
 
 namespace recomp::gen {
@@ -565,14 +569,32 @@ uint32_t RussianMissingText(uint32_t hash);
 void f_008A3BF0_lifted(Ctx& c);
 void f_008A3BF0(Ctx& c) {
   const uint32_t hash = Rd32(c.esp + 4);
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  // MAIN's Menu soft key, distinct from Select in phone lists.
+  if (hash==0xF2972F08u && touch::overlayActive.load() && Rd8(0x01792CB5))
+    touch::menuLabel=true;
+  if (touch::IsPhoneCapture(hash) && touch::overlayActive.load() && Rd8(0x01792CB5))
+    touch::captureLabel=true;
+  if (touch::IsPhoneAnswer(hash) && touch::overlayActive.load() && Rd8(0x01792CB5))
+    touch::answerLabel=true;
+  if (hash==0x38508997u && touch::overlayActive.load() && Rd8(0x01792CB5))
+    touch::hangUpLabel=true;
+#endif
   if (const uint32_t s = FindText(hash)) {
     c.eax = s;
     c.esp += 12;  // ret 8
-    return;
+  } else {
+    f_008A3BF0_lifted(c);
+    if (c.eax == 0x011FB440)
+      if (const uint32_t s = RussianMissingText(hash)) c.eax = s;
   }
-  f_008A3BF0_lifted(c);
-  if (c.eax == 0x011FB440)
-    if (const uint32_t s = RussianMissingText(hash)) c.eax = s;
+#if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
+  if (c.eax && c.eax!=0x011FB440) {
+    auto* text=reinterpret_cast<const char16_t*>(GPtr(c.eax));
+    touch::RememberTerminal(hash,text);
+    touch::RememberCue(hash,text);
+  }
+#endif
 }
 
 // CText::DoesTextLabelExist (thiscall: key): FusionFix's count too (the

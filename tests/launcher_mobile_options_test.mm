@@ -1,4 +1,5 @@
 #include "launcher_mobile_options.h"
+#include "ios_display.h"
 #include <cstdio>
 #include <cstring>
 
@@ -6,6 +7,23 @@ int main() {
   @autoreleasepool {
     int failures = 0;
     auto check = [&](bool ok, const char* what) { if (!ok) { std::fprintf(stderr,"FAIL: %s\n",what); failures++; } };
+    // The graphics menu looks up the launch resolution again on Apply.
+    auto checkDisplay = [&](int w, int h, const char* expected) {
+      unsetenv("GTAIV_DISPLAY_LANDSCAPE");
+      unsetenv("GTAIV_DISPLAY_EXTRA_MODES");
+      const auto modes = IosResolutions(w, h);
+      ConfigureIosDisplay(modes);
+      const char* landscape = getenv("GTAIV_DISPLAY_LANDSCAPE");
+      const char* extra = getenv("GTAIV_DISPLAY_EXTRA_MODES");
+      check(landscape && std::strcmp(landscape, "1") == 0, "SDL desktop is landscape");
+      check(extra && std::strcmp(extra, expected) == 0, "all four launcher sizes reach the graphics menu");
+    };
+    checkDisplay(1512, 2316, "1158x756,1544x1008,1930x1260,2316x1512");
+    checkDisplay(2316, 1512, "1158x756,1544x1008,1930x1260,2316x1512");
+    checkDisplay(2048, 2732, "1366x1024,1820x1364,2276x1706,2732x2048");
+    checkDisplay(1320, 2868, "1434x660,1912x880,2390x1100,2868x1320");
+    unsetenv("GTAIV_DISPLAY_LANDSCAPE");
+    unsetenv("GTAIV_DISPLAY_EXTRA_MODES");
     NSString* suite = [@"launcher-mobile-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
     NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:suite];
     RegisterMobileDefaults(d, true);

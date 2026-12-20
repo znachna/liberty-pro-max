@@ -2,6 +2,7 @@
 
 #include "touch_layout.h"
 #include "touch_profiles.h"
+#include "touch_phone.h"
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -108,79 +109,20 @@ inline bool MapContent(Point p) {
 inline bool MessageHit(Point p) {
   return (p.x<=.186 && p.y<=.066) || (p.x<=.062 && p.y>=.222 && p.y<=.284);
 }
-// Separate presses and releases so fast swipes and repeated taps don't
-// merge into one long press as they did on the virtual pad.
-struct PhoneKeys {
+// Radio uses its own short queue, independent of handset state.
+struct StationKeys {
   std::deque<Action> pending;
-  double next = 0, retryAt=0;
-  uint64_t closeFrame=0;
-  int remaining=0;
-  Action key = Count;
-  void interrupt(double now) {
-    pending.clear();
-    remaining=0;
-    if (key!=Count) { key=Count; next=now+.055; }
-  }
-  void close(double now,uint64_t frame) {
-    interrupt(now);
-    push(Cancel);
-    closeFrame=frame;
-    remaining=5;
-    retryAt=now+.33;
-  }
-  void advance(double now,uint64_t frame,bool open,bool call) {
-    if (!remaining) return;
-    if (call || !open) { interrupt(now); return; }
-    if (now<retryAt || frame==closeFrame || key!=Count || !pending.empty()) return;
-    closeFrame=frame;
-    retryAt=now+.32;
-    --remaining;
-    push(Cancel);
-  }
-  void push(Action a) {
-    if (pending.size()<5) pending.push_back(a);
-  }
-  void confirm() {
-    // Do not discard the last few rows of a quick swipe on confirmation.
-    if (pending.size()<8) pending.push_back(Accept);
-  }
-  void select(Action a) {
-    pending.clear();
-    push(a);
-  }
+  double next=0;
+  Action key=Count;
+  void push(Action a) { if (pending.size()<5) pending.push_back(a); }
   Action sample(double now) {
-    if (now >= next) {
-      if (key != Count) {
-        key = Count;
-        next = now + .050;
-      } else if (!pending.empty()) {
-        key = pending.front();
-        pending.pop_front();
-        next = now + .085;
+    if (now>=next) {
+      if (key!=Count) { key=Count; next=now+.050; }
+      else if (!pending.empty()) {
+        key=pending.front(); pending.pop_front(); next=now+.085;
       }
     }
     return key;
-  }
-};
-
-struct PhoneDrag {
-  double x = 0, y = 0;
-  bool moved = false;
-  void step(double dx, double dy, PhoneKeys& keys) {
-    x += dx;
-    y += dy;
-    if (std::max(std::abs(x), std::abs(y))>7) moved=true;
-    if (std::max(std::abs(x), std::abs(y)) < 24) return;
-    bool vertical = std::abs(y) >= std::abs(x);
-    // Swiping a list upward reveals the next item. Horizontal swipes
-    // select the neighbouring column on the phone keypad.
-    double distance = vertical ? y : x;
-    int steps = std::min(3,int(std::abs(distance)/24));
-    for (int i=0; i<steps; ++i)
-      keys.push(vertical ? (distance < 0 ? Down : Up) : (distance < 0 ? Left : Right));
-    x = vertical ? 0 : std::fmod(distance,24.);
-    y = vertical ? std::fmod(distance,24.) : 0;
-    moved = true;
   }
 };
 
@@ -205,7 +147,7 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (a==FlightFire && !(hud&ArmedPilot)) return false;
   if (Chasing(l) && a==DriveByRight && (!(hud&SecondFire) || !(hud&GunReady))) return false;
   if (a == Pause || a == More || expanded) return true;
-  if (l==DrivingPhone && KeepPedal(a)) return true;
+  if (PhoneView(l)) return PhoneControl(a,PhonePhase::Browse);
   if (l==Swim) return a==Sprint || a==Jump || (a==Use && (car || (hud&PromptY))) || (a==Pickup && (hud&PromptLB));
   if (l==Activity) return a==Accept || a==Cancel || a==Use || a==Jump || a==Gas || a==Brake || a==Nav;
   if (l==Transit) return a==Use || a==Accept || a==Cancel || (a>=Up && a<=Right);
@@ -219,8 +161,7 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
     if (a==Horn) return l!=Bike;
     return a!=Nav;
   }
-  if (PhoneView(l)) return a==Accept || a==Cancel || a==Close || a==Nav ||
-                          a==Dial || (a>=Up && a<=Right);
+  if (l==Utility) return a==Accept || a==Cancel || a==Nav || (a>=Up && a<=Right);
   if (l == Menu) return a == Nav;
   if (a == Call) return true;
   if (l == Vehicle)

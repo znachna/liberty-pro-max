@@ -11,7 +11,11 @@ guest camera response or mission scripts.
 | All vehicle seats | No redundant gear or rear button, left fire, accessible radio, distinct tap/hold | Switch view and station, hold rear view, release, brake, exit |
 | Weapons | HUD hit and action for foot and vehicle, held item classification | Cycle, reload, change slot during fire, pick up brick and enter car |
 | Cover | No shield from aim or stale prompt alone | Empty road, wall, enter and leave |
-| Phone | Separate presses, cancellation, no stale confirm or repeated hangup | Answer, scroll, dial, dismiss, reopen while driving |
+| Phone lifecycle | Opening sends Up once. No A or B until a fresh visible phone. Cancel on timeout, menu, loading, arrest, background or stale feed. | Locked story phone, envelope, in-game clock, incoming call during pause, re-open on foot |
+| Phone navigation | One axis per swipe. Drag never selects. Only handset and dedicated controls confirm. Consecutive presses require a release witnessed by a new snapshot. | Phonebook, SMS, dates, options, long lists, previously dialled numbers, camera and episodic menus |
+| Phone number entry | Dial requests one Up. Directional taps and centre drags never press Select on release. Confirm repeated digits at 15, 30 and 60 game frames per second. Never infer a digit or send a call from a timer. | Enter 911 and a repeated digit, correct with Back, choose the green handset, test a cancelled call |
+| Calls | Fresh state cancels held input on ringing, conversation and return to list. One reply per intentional tap. No unattended Back loop. | Accept, decline, scripted Yes / No, skip, caller hangs up, incoming during scrolling |
+| Phone movement | Steering and accelerator survive opening and close. Ignore a steering drag onto a phone key. Default controls leave the handset clear. Phone touches cannot trigger actions in the world. Save and raw controls stay independent. | On foot, car, bike, boat, aircraft, passenger, save and real pad handoff |
 | Camera | Small drag, immediate release, threshold, manual priority | Test at 30 and 60 fps on foot, aiming, driving and on water |
 | Target | Visible hostile, manual character/car, generation, range, loss and LAN | Reproduce cee0343 crash by tapping a moving car and firing, then pause and resume |
 | Fist fight | Tap selects and switches. Punch starts a lock, hold chains, double adds a kick. Guard suppresses strikes. | Check turning, dodge on tap, block on hold, empty tap to leave, kick in More |

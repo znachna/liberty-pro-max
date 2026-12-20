@@ -109,7 +109,7 @@ int main() {
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
     if (l == Vehicle) CHECK(count == 13); // Radio moved to More
-    if (l == Phone) CHECK(count == 11);
+    if (l == Phone) CHECK(count == 8);
   }
   CHECK(!Visible(Foot,RawTrigger,false,true,false,false));
   CHECK(Visible(Foot,Aim,false,true,false,false));
@@ -146,7 +146,7 @@ int main() {
     CHECK(!StickStart(mode,.331,.9) && !StickStart(mode,.2,.609));
   }
   CHECK(StickStart(Activity,.42,.3) && !StickStart(Activity,.6,.8));
-  for (auto mode : {Menu,Phone,Passenger,Scene,Transit}) CHECK(!StickStart(mode,.1,.9));
+  for (auto mode : {Menu,Utility,Passenger,Scene,Transit}) CHECK(!StickStart(mode,.1,.9));
   CHECK(VerticalStep(3,-26)==-1 && VerticalStep(-7,30)==1);
   CHECK(!VerticalStep(24,30) && !VerticalStep(1,25));
   CHECK(TapZone(.2,.2,.6)==Zone::Head && TapZone(.4,.2,.6)==Zone::Torso);
@@ -332,37 +332,115 @@ int main() {
   pointer.zoom(p,-1);
   CHECK(pointer.poll(true,event) && !event.down && event.wheel==-1);
   CHECK(pointer.poll(true,event) && !event.wheel && !event.waypoint);
-  PhoneKeys phone;
-  phone.push(Right);
-  phone.confirm();
-  CHECK(phone.sample(0)==Right && phone.sample(.11)==Count && phone.sample(.2)==Accept);
-  phone={};
-  PhoneDrag drag;
-  drag.step(1,-60,phone);
-  CHECK(drag.moved && phone.sample(1)==Down);
-  CHECK(phone.sample(1.1)==Count && phone.sample(1.18)==Down);
-  phone.select(Cancel);
-  CHECK(phone.sample(1.28)==Count && phone.sample(1.35)==Cancel);
-  phone = {};
-  drag = {};
-  drag.step(-35,2,phone);
-  CHECK(phone.sample(0)==Left);
-  phone.push(Accept);
-  CHECK(phone.sample(.10)==Count && phone.sample(.17)==Accept);
-  phone={};
-  phone.confirm(); phone.confirm();
-  CHECK(phone.sample(0)==Accept && phone.sample(.09)==Count && phone.sample(.15)==Accept);
-  phone.close(.18,1);
-  CHECK(phone.sample(.19)==Count && phone.sample(.24)==Cancel && phone.sample(.36)==Count);
-  phone.advance(.6,1,true,false);
-  CHECK(phone.sample(.6)==Count);
-  phone.advance(.62,2,true,false);
-  CHECK(phone.sample(.62)==Cancel);
-  phone.advance(.63,3,false,false);
-  CHECK(!phone.remaining && phone.sample(.8)==Count);
-  phone.close(1,3);
-  phone.advance(1.01,4,true,true);
-  CHECK(phone.sample(1.04)==Count && !phone.remaining);
+  {
+    Handset h;
+    Context c{Foot};
+    c.frame=1;
+    auto tick=[&](double now) {
+      ++c.frame;
+      h.observe(now,c);
+      return h.sample(now,c);
+    };
+    CHECK(h.open(0,c));
+    h.beginOpening();
+    CHECK(h.sample(0,c)==Up && !h.press(Accept));
+    CHECK(!h.open(.02,c));
+    CHECK(tick(.08)==Count && tick(.16)==Count);
+    for (int i=2;i<=13;++i) CHECK(tick(i*.1)==Count);
+    CHECK(!h.active());
+    c.phone=true;
+    CHECK(tick(1.4)==Count && h.browsing());
+    CHECK(h.press(Dial) && tick(1.42)==Up);
+    CHECK(h.sample(1.54,c)==Up); // UIKit ticks alone do not finish a press
+    CHECK(tick(1.55)==Count && h.idle());
+    PhoneStroke swipe;
+    swipe.step(2,-50,h);
+    swipe.step(43,0,h);
+    CHECK(swipe.moved && h.queue.size()==2 && h.press(Accept));
+    CHECK(tick(1.60)==Down && tick(1.68)==Count);
+    CHECK(tick(1.73)==Down && tick(1.80)==Count);
+    CHECK(tick(1.85)==Accept && tick(1.92)==Count);
+    CHECK(h.press(Accept) && h.press(Accept));
+    CHECK(tick(1.97)==Accept && tick(2.04)==Count);
+    CHECK(tick(2.09)==Accept && tick(2.16)==Count);
+    PhoneStroke column;
+    column.step(-27,2,h);
+    CHECK(tick(2.21)==Left && tick(2.28)==Count);
+    CHECK(h.press(Down) && h.press(Accept) && h.press(Cancel));
+    CHECK(tick(2.33)==Cancel && tick(2.41)==Count && h.idle());
+    CHECK(tick(2.56)==Count); // no blind automatic Back loop
+    CHECK(h.press(Down) && h.press(Accept));
+    c.phoneSignal=true;
+    CHECK(tick(2.62)==Count && h.call() && h.idle());
+    CHECK(!h.press(Up) && !h.press(Down) && !h.press(Dial));
+    CHECK(h.press(Accept) && !h.press(Accept) && tick(2.66)==Accept);
+    c.call=true;
+    CHECK(tick(2.68)==Count && h.idle());
+    CHECK(h.press(Down) && tick(2.75)==Down);
+    c.phone=false;
+    CHECK(tick(2.76)==Count && !h.active() && !h.press(Accept));
+    c.call=c.phoneSignal=false;
+    c.phone=true;
+    CHECK(tick(2.82)==Count && h.press(Cancel));
+    CHECK(h.sample(3.2,c)==Count && h.idle());
+    CHECK(tick(3.21)==Count && h.browsing());
+    for (auto l:{Menu,Scene}) {
+      CHECK(h.press(Accept));
+      c.layout=l;
+      CHECK(tick(3.24)==Count && !h.active() && !h.open(3.24,c));
+      c.layout=Foot;
+      CHECK(tick(3.24)==Count && h.browsing());
+    }
+    c.hud=Disabled;
+    CHECK(tick(3.32)==Count && !h.active());
+    for (auto l:{Road,Bike,Boat,Vehicle}) CHECK(PhonePanel(l)==DrivingPhone);
+    CHECK(PhonePanel(Pilot)==FlightPhone && PhonePanel(Passenger)==Phone);
+    CHECK(PhoneControl(Gas,PhonePhase::Raising) && PhoneControl(Brake,PhonePhase::Conversation));
+    CHECK(PhoneControl(SteerRight,PhonePhase::Signal) && !PhoneControl(Attack,PhonePhase::Browse));
+    CHECK(!PhoneControl(Accept,PhonePhase::Raising) && PhoneControl(Accept,PhonePhase::Signal));
+    CHECK(!PhoneControl(Dial,PhonePhase::Conversation) && PhoneControl(Dial,PhonePhase::Browse));
+    CHECK(PhoneRepeat(Down,true)>PhoneRepeat(Down,false) && !PhoneRepeat(Accept,true));
+    CHECK(ThumbDirection(8,0,Count)==Count && ThumbDirection(20,1,Count)==Right);
+    CHECK(ThumbDirection(16,17,Right)==Right && ThumbDirection(1,22,Right)==Down);
+    CHECK(ThumbDirection(2,-25,Down)==Up && ThumbDirection(0,0,Up)==Count);
+    for (auto l:{Road,Bike,Boat,Vehicle}) {
+      for (auto button:{SteerLeft,SteerRight,Gas,Brake}) {
+        CHECK(TransferToPhone(l,DrivingPhone,button,false));
+        CHECK(TransferToPhone(DrivingPhone,l,button,false));
+      }
+      CHECK(!TransferToPhone(l,DrivingPhone,DriveBy,false));
+      CHECK(!TransferToPhone(l,DrivingPhone,Accept,false));
+    }
+    CHECK(TransferToPhone(Foot,Phone,Count,true));
+    CHECK(TransferToPhone(Pilot,FlightPhone,Collective,false));
+    CHECK(!TransferToPhone(Phone,Menu,Count,true));
+    for (int fps:{15,30,60}) {
+      Handset slow;
+      Context sample{Road};
+      sample.phone=true;
+      sample.frame=1;
+      slow.observe(0,sample);
+      slow.press(Down); slow.press(Accept); slow.press(Accept);
+      Action previous=Count;
+      std::deque<Action> received;
+      for (int i=0;i<120;++i) {
+        const auto now=i/120.;
+        sample.frame=1+i*fps/120;
+        slow.observe(now,sample);
+        const auto output=slow.sample(now,sample);
+        if (output!=Count && output!=previous) {
+          CHECK(previous==Count);
+          received.push_back(output);
+        }
+        previous=output;
+      }
+      CHECK((received==std::deque<Action>{Down,Accept,Accept}));
+    }
+    CHECK(OnHandset(.9,.72) && !OnHandset(.55,.48));
+    StationKeys radio;
+    radio.push(Left); radio.push(Right);
+    CHECK(radio.sample(0)==Left && radio.sample(.09)==Count && radio.sample(.16)==Right);
+  }
   for (bool enabled : {false,true}) {
     Combat c;
     c.begin(0,Weapon::Melee,enabled,false);
@@ -446,7 +524,7 @@ int main() {
   CHECK(VehicleRole(0,false,true,false,false)==Passenger);
   CHECK(VehicleRole(0,false,false,false,true)==Transit);
   CHECK(GuardExit(Pilot,0) && GuardExit(Road,Fast) && !GuardExit(Road,0));
-  CHECK(PhoneDriving(Bike) && !PhoneDriving(Boat));
+  CHECK(PhoneDriving(Bike) && PhoneDriving(Boat) && !PhoneDriving(Passenger));
   CHECK(KeepPedal(Gas) && !KeepPedal(DriveBy) && !KeepPedal(Use));
   CHECK(PlayMode(Context{Pilot},false)==Vehicle && PlayMode(Context{Swim},false)==Foot);
   CHECK(!Visible(Pilot,FlightFire,true,false,false,false,false,0));
@@ -534,6 +612,8 @@ int main() {
       bool seen[Count] = {};
       for (auto b : Buttons(l)) {
         auto p = Place(l,b,w,h);
+        if (PhoneView(l) && b.action!=Pause)
+          CHECK(p.x+p.radius<=.785*w);
         CHECK(p.radius >= 22 && p.x >= p.radius && p.y >= p.radius);
         CHECK(p.x+p.radius <= w && p.y+p.radius <= h);
         CHECK(!seen[b.action]);

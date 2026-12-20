@@ -132,7 +132,7 @@ struct FootFocus {
 struct Context {
   Layout layout=Menu;
   Weapon weapon=Weapon::Other;
-  bool save=false,phone=false,call=false,melee=false;
+  bool save=false,phone=false,call=false,melee=false,phoneSignal=false;
   uint32_t hud=0, vehicle=noHandle,slot=0;
   ActivityType activity=ActivityType::Generic;
   CarHint car{};
@@ -165,7 +165,7 @@ inline bool StickStart(Layout mode,double x,double y) {
   // touch-down so a running thumb can travel well beyond the rectangle.
   if (mode==Activity) return x<.5;
   return (mode==Foot || mode==Swim || mode==Pilot || Driver(mode) ||
-          mode==Vehicle || mode==DrivingPhone) && x>=0 && x<=.33 && y>=.61 && y<=1;
+          mode==Vehicle || PhoneView(mode)) && x>=0 && x<=.33 && y>=.61 && y<=1;
 }
 inline int VerticalStep(double x,double y) {
   return std::abs(y)>=26 && std::abs(y)>1.35*std::abs(x) ? (y<0 ? -1 : 1) : 0;
@@ -203,7 +203,10 @@ inline Action WeaponAction(Layout l,uint32_t hud) {
 inline bool GuardExit(Layout mode,uint32_t flags) {
   return mode==Pilot || (Riding(mode) && (flags&Fast));
 }
-inline bool PhoneDriving(Layout l) { return l==Road || l==Bike; }
+inline bool PhoneDriving(Layout l) { return Driver(l) || l==Vehicle; }
+inline Layout PhonePanel(Layout base) {
+  return PhoneDriving(base) ? DrivingPhone : base==Pilot ? FlightPhone : Phone;
+}
 inline bool KeepPedal(Action a) {
   return a==Gas || a==Brake || a==SteerLeft || a==SteerRight;
 }

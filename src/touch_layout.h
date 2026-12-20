@@ -5,11 +5,11 @@
 #include <span>
 
 namespace touch {
-enum Layout { Foot, Vehicle, Menu, Phone, Road, Bike, Boat, Pilot, Passenger, Transit, Swim, Activity, DrivingPhone, Scene, LayoutCount };
+enum Layout { Foot, Vehicle, Menu, Phone, Road, Bike, Boat, Pilot, Passenger, Transit, Swim, Activity, DrivingPhone, Scene, Utility, FlightPhone, LayoutCount };
 constexpr bool Driver(Layout m) { return m==Road || m==Bike || m==Boat; }
 constexpr bool Chasing(Layout m) { return Driver(m) || m==Passenger; }
 constexpr bool Riding(Layout m) { return Chasing(m) || m==Pilot || m==Transit || m==Vehicle; }
-constexpr bool PhoneView(Layout m) { return m==Phone || m==DrivingPhone; }
+constexpr bool PhoneView(Layout m) { return m==Phone || m==DrivingPhone || m==FlightPhone; }
 enum Action {
   Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
   Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
@@ -69,17 +69,15 @@ constexpr Button menu[] = {
     {Next, 1660, 166, 75, "chevron.forward.2", "Next", "Далее", "RB"},
     {Use, 2480, 725, 90, "hand.tap.fill", "Action", "Выбор", "Y"},
     {Jump, 2150, 586, 90, "square", "Option", "Опция", "X"}, {Pause,130,1920,60,"play.fill","Resume","Продолжить",""}, navButton};
-constexpr Button phone[] = {
-    {Dial, 1038, 1210, 99, "circle.grid.3x3.fill", "Dial", "Набор", "↑"},
-    {Up, 1366, 911, 85, "chevron.up", "Up", "Вверх", ""},
+constexpr Button utility[] = {
+      {Up, 1366, 911, 85, "chevron.up", "Up", "Вверх", ""},
     {Down, 1366, 455, 85, "chevron.down", "Down", "Вниз", ""},
     {Left, 1130, 683, 85, "chevron.left", "Left", "Влево", ""},
     {Right, 1602, 683, 85, "chevron.right", "Right", "Вправо", ""},
-    {Accept, 1226, 179, 110, "phone.fill", "OK", "Выбор", ""},
-    {Cancel, 1506, 179, 110, "phone.down.fill", "Back", "Назад", ""},
-    {Close, 1780, 179, 90, "xmark", "Close", "Закрыть", ""},
-    {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""},
-    {More, 560, 1920, 64, "dpad.fill", "Keys", "Кнопки", ""}, pauseButton};
+    {Accept, 1226, 179, 110, "checkmark", "OK", "Выбор", ""},
+    {Cancel, 1506, 179, 110, "arrow.backward", "Back", "Назад", ""},
+      {Nav, 340, 1920, 64, "gamecontroller.fill", "Play", "Игра", ""},
+    pauseButton};
 
 // Keep V1 enum values and position keys unchanged. Each of the following
 // profiles has its own editor page. Pick existing button definitions by id.
@@ -131,10 +129,22 @@ constexpr Button activity[] = {
   {Gas,2480,1050,90,"r2.button.roundedbottom.horizontal","RT","RT",""},
   {Brake,2150,920,90,"l2.button.roundedbottom.horizontal","LT","LT",""},
   From(vehicle,Camera),toolsPause,toolsMore,fallback};
-constexpr Button drivingPhone[] = {
+// The phone stays at the game's bottom right. Positions below are cells
+// relative to the centre key. The pad is shared across all phone contexts.
+constexpr Button phone[] = {
+  {Up,0,-1,70,"chevron.up","Up","Вверх",""},
+  {Down,0,1,70,"chevron.down","Down","Вниз",""},
+  {Left,-1,0,70,"chevron.left","Left","Влево",""},
+  {Right,1,0,70,"chevron.right","Right","Вправо",""},
+  {Accept,0,0,77,"checkmark","Select","Выбор",""},
+  {Cancel,1,1,72,"arrow.backward","Back","Назад",""},
+  {Dial,-1,1,72,"circle.grid.3x3.fill","Dial","Набор",""},
+  toolsPause};
+constexpr auto drivingPhone=std::to_array<Button>({
   From(vehicle,Gas),From(vehicle,Brake),From(vehicle,SteerLeft),From(vehicle,SteerRight),
-  From(phone,Up),From(phone,Down),From(phone,Left),From(phone,Right),From(phone,Accept),
-  From(phone,Cancel),From(phone,Close),From(phone,Dial),toolsPause,From(phone,Nav)};
+  phone[0],phone[1],phone[2],phone[3],phone[4],phone[5],phone[6],toolsPause});
+constexpr auto flightPhone=std::to_array<Button>({
+  From(pilot,Collective),phone[0],phone[1],phone[2],phone[3],phone[4],phone[5],phone[6],toolsPause});
 constexpr Button scene[] = {{Skip,2520,240,100,"forward.end.fill","Skip","Пропуск","A"},toolsPause};
 
 inline std::span<const Button> Buttons(Layout mode) {
@@ -151,6 +161,8 @@ inline std::span<const Button> Buttons(Layout mode) {
     case DrivingPhone: return drivingPhone;
     case Scene: return scene;
     case Phone: return phone;
+    case FlightPhone: return flightPhone;
+    case Utility: return utility;
     default: return menu;
   }
 }
@@ -161,6 +173,16 @@ inline Position Place(Layout mode, const Button& b, double width, double height)
   // of the screen aspect ratio, including the narrowest iPad layout.
   const double unit = std::min(width/2732.,height/2048.);
   const double pitch = std::max(45./182.,unit*1.135);
+  if (PhoneView(mode) && b.action!=Pause && b.action!=Collective &&
+      b.x>=-1 && b.x<=1) {
+    const double step=std::max(49.,unit*168.);
+    return {width*.665+b.x*step,height*(mode==Phone ? .64 : mode==FlightPhone ? .49 : .565)+b.y*step,r};
+  }
+  // Leave the real handset and its soft keys visible, even when driving.
+  if (mode==DrivingPhone && (b.action==Gas || b.action==Brake))
+    return {width*.77-r-(b.action==Brake ? 2*r+7 : 0),height*.885,r};
+  if (mode==FlightPhone && b.action==Collective)
+    return {width*.77-r,height-r-6,r};
   double x = b.x*width/2732.;
   if ((Riding(mode) || mode==DrivingPhone) && b.x<800 && b.y<1550) x = b.x*pitch;
   if ((Riding(mode) || mode==Foot || mode==DrivingPhone || mode==Swim) && b.x>1800) x = width-(2732-b.x)*pitch;

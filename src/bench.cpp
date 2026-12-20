@@ -448,6 +448,10 @@ void f_008A1860(Ctx& c) {
       if (item && Float(Rd32(item+0x1c))==touch::HelpY(false,false,true))
         TouchHelp(true,false,false);
     }
+    // Phone audio object shared by start (008042F0) and stop (00804370).
+    // Treat it only as a signal to isolate the two call keys. It cannot
+    // distinguish incoming and outgoing calls or open the UI by itself.
+    ctx.phoneSignal=phone && !menu && Rd32(0x0115C760+0x3AB0)!=0;
     ctx.phone=phone; ctx.call=call; ctx.save=save && ctx.layout==touch::Foot;
     if (menu || !in_game) ctx.layout=touch::Menu;
     if (menu && Rd32(0x010FBF24)==3) flags|=touch::CityMap;

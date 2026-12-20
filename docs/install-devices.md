@@ -128,8 +128,7 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   action. Tap during a cutscene to reveal controls, then hold Skip.
 - In activities, drag on either half to operate the corresponding stick.
   The controller panel under **…** provides direct buttons for scripted
-  events. Use the return arrow to leave it. During a road or bike call,
-  steering and pedals remain available. Hold a phone arrow to repeat it.
+  events. Use the return arrow to leave it.
 - Tap **…** to show the secondary buttons and their labels. Use **Action (Y)**
   for scripted actions. Compact controls show just the icon. A bed icon
   replaces the recognized save prompt. Other scripted help stays visible.
@@ -146,14 +145,35 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.
-- Tap the phone icon or the message indicator. Swipe up to move down a list, swipe
-  down to go back up. Tap to confirm the highlighted item. Green selects
-  or answers and red backs out or ends a call. The cross steps back
-  through menus while the phone remains open. A new command cancels the
-  remaining back presses. Hold an arrow to repeat. Repeated confirmations
-  can enter the same digit twice.
-  From the phone home screen, tap **Dial** to send Up and open number
-  entry. Use the four arrows or swipes to highlight a digit and confirm it.
+- Tap the phone icon or message indicator once. The game chooses the initial
+  screen. If it ignores the request, the controls return to gameplay after
+  1.25 seconds. Save prompts have their own controls.
+- **Browse.** Swipe up on the handset to advance down a list, or down to
+  go back up. Swipe sideways for a neighbouring column. Tap the handset
+  or the centre checkmark to confirm the item highlighted by the game.
+  Tapping a row does not move the highlight to that row. Taps outside
+  the handset and its controls do not select anything.
+- **One thumb.** Tap an arrow for one step or hold to repeat. Drag from
+  the checkmark towards an arrow to move, return to the centre to stop
+  and change direction. Lifting after a drag never confirms. Tap Back
+  for one level or hold to go back repeatedly. Release to stop repeating.
+- **Dial.** From the phone home screen, tap the dot grid below the left
+  arrow. It sends one Up. On the native keypad highlight each digit and
+  tap the checkmark once per digit, even for repeated numbers. Highlight
+  the green handset and confirm to call. In other menus the grid simply
+  moves up. The game handles number editing, call availability and costs.
+- **Calls.** The signal panel has green and red buttons for answer and
+  decline. During a conversation these send Yes and No / hang up, with
+  Skip below when supported by the script. Call detection uses the game
+  call flag and a phone sound cue. If the cue is absent, the checkmark
+  and Back still send the same two game buttons. Incoming and outgoing
+  tones can use the same panel. A call transition cancels queued taps.
+- **Movement and photos.** Keep steering and using the pedals in road
+  vehicles, on bikes and in boats. Aircraft retain the stick and collective.
+  On foot, keep the movement stick and use a free area away from the handset
+  to look around. In the phone camera use the left stick for zoom, the right
+  for framing and the checkmark to take a picture. Follow the game prompt
+  to send it.
 - With touch auto-aim on and fists or a bat selected, tap a standing or walking person within six
   metres to face them. Tap someone else to switch or empty space to exit.
   **Punch** also selects an opponent, preferring someone attacking you.

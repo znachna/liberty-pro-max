@@ -7,6 +7,10 @@ guest camera response or mission scripts.
 
 | Area | Automated contract | On device |
 | --- | --- | --- |
+| Episodes / jump | TBoGT only. Require a jump cue or a pack and altitude. Reject ordinary jumps. Keep controls after pack removal until landing. Clear on swim, vehicle, death or story change. Deploy, steer, independent and paired brakes. | High Dive, BASE jump, helicopter exit, pause, landing on water and road, retry |
+| Episodes / vehicles | TLAD bike sides send X/B. TBoGT road nitro sends B. APC gets LB irrespective of personal weapon. Suppress unrelated commands in IV and other seats. | Lost race, triathlon, APC, Buzzard, exit while holding fire |
+| Episodes / explosives | Detonate uses D-pad down, independent of radio, weapon cycle and phone. Preserve access after weapon switch. | Sticky bombs on foot and on a boat, switch weapon, answer call, detonate |
+| Episodes / activities | Left/right sticks, golf swing, dancing, card predictions, drink rotation and LB exit. No world attacks. Check all screen sizes. | Golf, club, champagne, Hi-Lo, arm wrestling and hockey. Check fallback during a mission |
 | Pause / map | Resume glyph, radar hit area, waypoint and pinch events | Open via radar, resume, repeat with radar hidden |
 | All vehicle seats | No redundant gear or rear button, left fire, accessible radio, distinct tap/hold | Switch view and station, hold rear view, release, brake, exit |
 | Weapons | HUD hit and action for foot and vehicle, held item classification | Cycle, reload, change slot during fire, pick up brick and enter car |

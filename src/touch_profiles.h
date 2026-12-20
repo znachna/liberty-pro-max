@@ -11,7 +11,94 @@ inline constexpr uint32_t
   Fast=1u<<10, GunReady=1u<<11, ArmedPilot=1u<<12, PromptY=1u<<13,
   PromptX=1u<<14, PromptA=1u<<15, PromptB=1u<<16, Scope=1u<<17,
   NoAssist=1u<<18, SecondFire=1u<<19, ThrowReady=1u<<20, InFight=1u<<21,
-  PromptLB=1u<<22, PromptRB=1u<<23, CopCar=1u<<24, Secondary=1u<<25, Taxi=1u<<26, Disabled=1u<<27;
+  PromptLB=1u<<22, PromptRB=1u<<23, CopCar=1u<<24, Secondary=1u<<25, Taxi=1u<<26, Disabled=1u<<27,
+  Lost=1u<<28, Ballad=1u<<29, Sticky=1u<<30, SpecialRide=1u<<31;
+
+constexpr uint32_t EpisodeFlags(uint32_t episode,bool modern,bool online) {
+  return !modern || online ? 0u : episode==1 ? Lost : episode==2 ? Ballad : 0u;
+}
+constexpr bool SpecialSlot(Layout l,Action a) {
+  if (a==BatLeft || a==BatRight) return l==Bike;
+  if (a==Nitro || a==Cannon) return l==Road;
+  return true;
+}
+constexpr double HoldTime(Action a) { return a==CutAway ? .60 : .45; }
+constexpr bool MiniPanel(Layout l) { return l==Activity || l==EpisodeActivity; }
+constexpr Layout ScriptPanel(uint32_t hud,ActivityType a) {
+  if (!(hud&(Lost|Ballad)) || a==ActivityType::Pool || a==ActivityType::Bowling) return Activity;
+  return EpisodeActivity;
+}
+constexpr bool EpisodeButton(Action a) { return a>=Deploy && a<Count; }
+constexpr bool ShowSpecial(Layout l,Action a,uint32_t hud,bool expanded,bool save) {
+  if ((hud&Disabled) || save || !SpecialSlot(l,a)) return false;
+  if (l==Parachute) return (hud&Ballad) && a>=Deploy && a<=AirMode;
+  if (a==AirMode) return l==Foot && (hud&Ballad) && expanded;
+  if (!(hud&CanAct)) return false;
+  switch (a) {
+    case BatLeft: case BatRight: return l==Bike && (hud&Lost) && (expanded || (hud&SpecialRide));
+    case Nitro: return l==Road && (hud&Ballad) && !(hud&SpecialRide) && expanded;
+    case Detonate: return (l==Foot || Chasing(l)) && (hud&Ballad) &&
+                          !(l==Road && (hud&SpecialRide)) && (expanded || (hud&Sticky));
+    case Cannon: return l==Road && (hud&Ballad) && (hud&SpecialRide);
+    default: return false;
+  }
+}
+constexpr bool MiniButton(ActivityType type,Action a) {
+  if (a==Prev || a==Accept || a==Cancel || a==Nav) return true;
+  if (type==ActivityType::Hockey) return a==Camera;
+  if (type==ActivityType::Cards) return a==Jump;
+  if (type==ActivityType::Golf || type==ActivityType::Wrestling) return false;
+  return a==Jump || a==Use || a==Gas || a==Brake;
+}
+constexpr Action EpisodeKey(Action a) {
+  switch (a) {
+    case Deploy: return Accept;
+    case CutAway: return Use;
+    case BatLeft: return Jump;
+    case AirCamera: case BatRight: case Nitro: return Cancel;
+    case Detonate: return Down;
+    case Cannon: return Prev;
+    default: return a;
+  }
+}
+struct AirBrakes { bool left,right; };
+constexpr AirBrakes Brakes(bool left,bool right,bool both) { return {left||both,right||both}; }
+
+// The scripted descent can consume the equipped pack before landing.
+// Keep the last inventory observation briefly through vehicle exit, never
+// infer a jump from a high road, rooftop, single step or swimming.
+struct JumpState {
+  bool flying=false;
+  int recentPack=0;
+  bool sample(bool pack,bool air,float height,bool cue) {
+    if (!std::isfinite(height)) { *this={}; return false; }
+    recentPack=pack ? 12 : std::max(0,recentPack-1);
+    if (flying) {
+      if (height<1.65f && !air) flying=false;
+    } else if (height>3.5f && (cue || (recentPack && air))) flying=true;
+    return flying;
+  }
+};
+inline ActivityType EpisodePrompt(ActivityType current,std::u16string_view s) {
+  if (current!=ActivityType::Generic) return current;
+  auto has=[&](auto t){return s.find(t)!=s.npos;};
+  if (has(u"~INPUT_FRONTEND_X~") && has(u"~INPUT_FRONTEND_CANCEL~") && has(u"~a~"))
+    return ActivityType::Cards;
+  if (has(u"~PAD_RSTICK_DOWN~") && has(u"~PAD_RSTICK_UP~") && has(u"~PAD_LSTICK_ALL~"))
+    return ActivityType::Golf;
+  if (has(u"~PAD_A~") && has(u"~PAD_B~") && has(u"~PAD_X~") && has(u"~PAD_Y~"))
+    return ActivityType::Dancing;
+  return current;
+}
+inline bool BatCue(std::u16string_view s) {
+  return s.find(u"~INPUT_VEH_HEADLIGHT~")!=s.npos &&
+         (s.find(u"~INPUT_VEH_CIN_CAM~")!=s.npos || s.find(u"~INPUT_FRONTEND_RT~")!=s.npos);
+}
+inline bool ChuteCue(std::u16string_view s) {
+  auto has=[&](auto t){return s.find(t)!=s.npos;};
+  return has(u"~PAD_LSTICK_ALL~") && (has(u"~INPUT_MELEE_ATTACK1~") || has(u"~INPUT_NEXT_CAMERA~")) &&
+         (has(u"~INPUT_SPRINT~") || has(u"~INPUT_ENTER~"));
+}
 
 inline uint32_t Hints(const char16_t* text) {
   size_t n=0;
@@ -163,7 +250,8 @@ inline Layout PlayMode(const Context& c,bool roles) {
 inline bool StickStart(Layout mode,double x,double y) {
   // Reference 2316 x 1512, boundary about x=760, y=930. Test once at
   // touch-down so a running thumb can travel well beyond the rectangle.
-  if (mode==Activity) return x<.5;
+  if (MiniPanel(mode)) return x<.5;
+  if (mode==Parachute) return x<.45 && y>.30;
   return (mode==Foot || mode==Swim || mode==Pilot || Driver(mode) ||
           mode==Vehicle || PhoneView(mode)) && x>=0 && x<=.33 && y>=.61 && y<=1;
 }
@@ -171,7 +259,7 @@ inline int VerticalStep(double x,double y) {
   return std::abs(y)>=26 && std::abs(y)>1.35*std::abs(x) ? (y<0 ? -1 : 1) : 0;
 }
 inline bool SharedCamera(Layout l) { return Riding(l); }
-inline constexpr double rearDelay=.28, exitDelay=.45, radioDelay=.38;
+inline constexpr double rearDelay=.28, exitDelay=HoldTime(Use), radioDelay=.38;
 inline bool RearView(double duration) { return duration>=rearDelay; }
 inline bool RadioStrip(Layout mode,uint32_t flags,double x,double y) {
   return Riding(mode) && (flags&CanAct) && !(flags&Disabled) &&

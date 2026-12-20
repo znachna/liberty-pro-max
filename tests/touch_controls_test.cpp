@@ -104,7 +104,7 @@ int main() {
     int count = 0;
     for (const auto& b : Buttons(l)) {
       count += Visible(l,b.action,false,false,false,false);
-      CHECK(Visible(l,b.action,true,false,false,false) == (b.action!=ScopeZoom && b.action!=Cover));
+      CHECK(Visible(l,b.action,true,false,false,false) == (b.action!=ScopeZoom && b.action!=Cover && !EpisodeButton(b.action)));
     }
     if (l == Menu) CHECK(count == 2);
     if (l == Foot) CHECK(count <= 7);
@@ -503,6 +503,73 @@ int main() {
     c.latched = true;
     CHECK(c.sample(4,Weapon::Gun,enabled,false,false).aim);
   }
+  CHECK(EpisodeFlags(0,true,false)==0 && EpisodeFlags(1,true,false)==Lost);
+  CHECK(EpisodeFlags(2,true,false)==Ballad && !EpisodeFlags(2,false,false));
+  CHECK(!EpisodeFlags(2,true,true) && !EpisodeFlags(42,true,false));
+  for (int i=0;i<LayoutCount;i++)
+    for (auto b:Buttons(Layout(i))) if (EpisodeButton(b.action)) {
+      CHECK(!Visible(Layout(i),b.action,true,true,false,false,false,CanAct));
+      CHECK(!Visible(Layout(i),b.action,true,true,false,false,false,CanAct|Ballad|Lost|Disabled));
+    }
+  const uint32_t tony=Ballad|CanAct, johnny=Lost|CanAct;
+  CHECK(ShowSpecial(Bike,BatLeft,johnny,true,false));
+  CHECK(ShowSpecial(Bike,BatRight,johnny|SpecialRide,false,false));
+  CHECK(!ShowSpecial(Bike,BatLeft,tony,true,false));
+  CHECK(!ShowSpecial(Road,BatLeft,johnny,true,false));
+  CHECK(!ShowSpecial(Bike,BatLeft,johnny,false,false));
+  CHECK(EpisodeKey(BatLeft)==Jump && EpisodeKey(BatRight)==Cancel && EpisodeKey(Nitro)==Cancel);
+  CHECK(ShowSpecial(Road,Nitro,tony,true,false) && !ShowSpecial(Bike,Nitro,tony,true,false));
+  CHECK(!ShowSpecial(Road,Nitro,tony|SpecialRide,true,false));
+  CHECK(ShowSpecial(Road,Cannon,tony|SpecialRide,false,false) && EpisodeKey(Cannon)==Prev);
+  CHECK(!Visible(Road,DriveBy,true,true,false,false,false,tony|SpecialRide));
+  CHECK(!ShowSpecial(Passenger,Cannon,tony|SpecialRide,true,false));
+  for (auto l:{Foot,Boat,Bike,Passenger,Road}) {
+    CHECK(ShowSpecial(l,Detonate,tony|Sticky,false,false));
+    CHECK(ShowSpecial(l,Detonate,tony,true,false) && EpisodeKey(Detonate)==Down);
+    CHECK(!ShowSpecial(l,Detonate,johnny,true,false));
+    CHECK(!ShowSpecial(l,Detonate,tony,false,false));
+  }
+  CHECK(!ShowSpecial(Phone,Detonate,tony|Sticky,true,false));
+  CHECK(!ShowSpecial(Foot,Detonate,tony|Sticky,true,true));
+  CHECK(HoldTime(CutAway)==.60 && HoldTime(Use)==.45);
+  CHECK(!SpecialSlot(Bike,Nitro) && !SpecialSlot(Road,BatRight));
+  CHECK(BatCue(u"~INPUT_VEH_HEADLIGHT~ ~INPUT_VEH_CIN_CAM~"));
+  CHECK(!BatCue(u"~INPUT_VEH_CIN_CAM~"));
+  CHECK(MiniButton(ActivityType::Hockey,Camera));
+  CHECK(EpisodePrompt(ActivityType::Generic,u"~a~ ~INPUT_FRONTEND_X~ ~INPUT_FRONTEND_CANCEL~")==ActivityType::Cards);
+  CHECK(EpisodePrompt(ActivityType::Generic,u"~PAD_LSTICK_ALL~ ~PAD_RSTICK_DOWN~ ~PAD_RSTICK_UP~")==ActivityType::Golf);
+  CHECK(EpisodePrompt(ActivityType::Wrestling,u"~PAD_A~ ~PAD_X~ ~PAD_B~ ~PAD_Y~")==ActivityType::Wrestling);
+  CHECK(EpisodeKey(Deploy)==Accept && EpisodeKey(CutAway)==Use && EpisodeKey(AirCamera)==Cancel);
+  CHECK(Brakes(true,false,false).left && !Brakes(true,false,false).right);
+  CHECK(!Brakes(false,true,false).left && Brakes(false,true,false).right);
+  CHECK(Brakes(false,false,true).left && Brakes(false,false,true).right);
+  CHECK(!Brakes(false,false,false).left && !Brakes(false,false,false).right);
+  CHECK(StickStart(Parachute,.29,.52) && !StickStart(Parachute,.67,.6));
+  CHECK(ChuteCue(u"~PAD_LSTICK_ALL~ ~INPUT_SPRINT~ ~INPUT_MELEE_ATTACK1~"));
+  CHECK(!ChuteCue(u"~PAD_LSTICK_ALL~ ~INPUT_SPRINT~"));
+  JumpState jump;
+  CHECK(!jump.sample(false,true,92,false));
+  CHECK(!jump.sample(true,false,100,false));
+  CHECK(!jump.sample(true,true,1.8f,false));
+  CHECK(jump.sample(false,true,90,false));
+  for (int i=0;i<100;++i) CHECK(jump.sample(false,false,40,false));
+  CHECK(!jump.sample(false,false,1,false));
+  CHECK(!jump.sample(false,true,20,false));
+  CHECK(jump.sample(false,false,30,true));
+  CHECK(!jump.sample(true,true,NAN,true));
+  CHECK(ScriptPanel(tony,ActivityType::Golf)==EpisodeActivity);
+  CHECK(ScriptPanel(johnny,ActivityType::Pool)==Activity);
+  CHECK(ScriptPanel(0,ActivityType::Generic)==Activity);
+  CHECK(StickStart(EpisodeActivity,.42,.3) && !StickStart(EpisodeActivity,.6,.8));
+  CHECK(ScriptActivity("dancing")==ActivityType::Dancing);
+  CHECK(ScriptActivity("golf")==ActivityType::Golf);
+  CHECK(ScriptActivity("hi_lo")==ActivityType::Cards);
+  CHECK(ScriptActivity("champagne")==ActivityType::Champagne);
+  CHECK(ActivityStick(ActivityType::Golf,60,50,70).x==0);
+  CHECK(ActivityStick(ActivityType::Golf,60,50,70).y>.9);
+  CHECK(ActivityStick(ActivityType::Golf,60,-50,70).y<-.9);
+  for (auto a:{Accept,Jump,Use,Cancel,Gas,Brake,Prev}) CHECK(MiniButton(ActivityType::Dancing,a));
+  CHECK(!MiniButton(ActivityType::Cards,Gas) && MiniButton(ActivityType::Cards,Jump));
   CHECK(ScriptActivity("pool_game")==ActivityType::Pool);
   CHECK(ScriptActivity("tenpinbowl")==ActivityType::Bowling);
   CHECK(ScriptActivity("unknown")==ActivityType::Generic);

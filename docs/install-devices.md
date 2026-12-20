@@ -145,6 +145,39 @@ layout. Cancel discards the edits. Connecting a controller hides the overlay.
   Tap a pause menu row directly. The menu cursor stays hidden during touch
   control. The D-pad icon toggles the
   gamepad controls for screens that require them.
+- **Episodes.** These controls require single-player, the episode's game
+  files and both **The episodes** and **Context controls and separate
+  vehicle layouts** in Extras. See [choosing a story](using.md). They
+  send standard pad commands. The current mission decides which are active.
+  - In TLAD motorcycle races use the left and right arrows in circles
+    above steering for bat swings (X/B). Hold for a heavy attack. The
+    buttons appear with the equipped bat or race hint and are also under
+    **…** on a motorcycle. Outside the race these keys can operate the
+    headlights and cinematic camera.
+  - In TBoGT, select the parachute at the weapon HUD and use the backpack
+    action to equip it if needed. Follow the jump prompt. During descent
+    steer with the left stick, tap the umbrella to open (A) and hold the
+    video icon for another angle (B). Use the individual air brakes
+    (LT/RT) or the middle control for both. **Hold scissors for 0.6 s**
+    to detach (Y). Slide off before the ring fills to cancel. Alternative
+    shoulder controls and camera are under **…**. These commands stay
+    available throughout descent because opening is decided by the game.
+    Auto detection uses altitude, airborne state and the pack or a help
+    cue. If missed, choose **… → Parachute** on foot and use the return
+    arrow to close the manual panel.
+  - Use **… → Nitro / focus** (B) in eligible TBoGT car races. In other
+    vehicles B can focus the camera. The APC driver has a separate cannon
+    button (LB). Sticky bombs have a detonation key (D-pad down) on foot,
+    in road vehicles and on boats. After switching weapons use **…**.
+  - Episode activities use the two halves of the screen as sticks.
+    In golf, aim on the left, then pull down and push up on the right or
+    follow the A prompt. In dance sequences use the matching A/B/X/Y
+    diamond or sticks and triggers. Rotate the right stick when drinking,
+    move it horizontally to arm wrestle and use both sticks for air hockey.
+    In Hi-Lo choose X for higher and B for lower. LB leaves where supported.
+    A script without a recognised activity name or prompt can show generic
+    buttons. Use **…** for more buttons or the controller icon for manual
+    controls in scripted scenes. The editor includes both new profiles.
 - Tap the phone icon or message indicator once. The game chooses the initial
   screen. If it ignores the request, the controls return to gameplay after
   1.25 seconds. Save prompts have their own controls.

@@ -5,7 +5,7 @@
 #include <span>
 
 namespace touch {
-enum Layout { Foot, Vehicle, Menu, Phone, Road, Bike, Boat, Pilot, Passenger, Transit, Swim, Activity, DrivingPhone, Scene, Utility, FlightPhone, LayoutCount };
+enum Layout { Foot, Vehicle, Menu, Phone, Road, Bike, Boat, Pilot, Passenger, Transit, Swim, Activity, DrivingPhone, Scene, Utility, FlightPhone, Parachute, EpisodeActivity, LayoutCount };
 constexpr bool Driver(Layout m) { return m==Road || m==Bike || m==Boat; }
 constexpr bool Chasing(Layout m) { return Driver(m) || m==Passenger; }
 constexpr bool Riding(Layout m) { return Chasing(m) || m==Pilot || m==Transit || m==Vehicle; }
@@ -13,7 +13,7 @@ constexpr bool PhoneView(Layout m) { return m==Phone || m==DrivingPhone || m==Fl
 enum Action {
   Attack, Aim, Sprint, Jump, Use, Pickup, Cover, Reload, Crouch, WeaponCycle, RawTrigger,
   Pause, Call, Gas, Brake, Handbrake, Horn, LookBack, Camera, Radio, DriveBy,
-  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, VehicleWeapon, Dial, TrackAim, Collective, Skip, FlightFire, ScopeZoom, AuxFire, Count
+  SteerLeft, SteerRight, Up, Down, Left, Right, Accept, Cancel, Prev, Next, Close, Nav, More, DriveByLeft, DriveByRight, VehicleWeapon, Dial, TrackAim, Collective, Skip, FlightFire, ScopeZoom, AuxFire, Deploy, CutAway, AirLeft, AirRight, Flare, AirCamera, AirMode, BatLeft, BatRight, Nitro, Detonate, Cannon, Count
 };
 
 // Use the old overlay's diameter scale. Coordinates are in the usable
@@ -32,7 +32,9 @@ constexpr Button toolsPause{Pause, 612, 1920, 60, "pause.fill", "Menu", "Мен�
 constexpr Button toolsMore{More, 794, 1920, 64, "ellipsis", "More", "Ещё", ""};
 constexpr Button toolsCall{Call, 976, 1920, 66, "phone.fill", "Phone", "Телефон", "↑"};
 constexpr Button fallback{Nav, 612, 1630, 64, "dpad.fill", "D-pad", "Кнопки", ""};
+constexpr Button detonator{Detonate,166,885,96,"dot.radiowaves.left.and.right","Detonate","Подрыв","↓"};
 constexpr Button foot[] = {
+    detonator,{AirMode,976,1630,78,"umbrella.fill","Parachute","Парашют",""},
     {Attack, 2578, 577, 122, "burst.fill", "Fire", "Огонь", "RT"},
     {Aim, 2360, 577, 92, "viewfinder", "Aim", "Прицел", "LT"},
     {Sprint, 2560, 250, 146, "figure.run", "Run", "Бег", "A"},
@@ -92,12 +94,18 @@ constexpr Button brakeLever{Handbrake,2300,885,109,"parkingsign.circle.fill","Ha
 constexpr Button horn{Horn,2300,1175,88,"speaker.wave.2.fill","Horn","Сигнал","LS"};
 constexpr Button secondaryFire{DriveByRight,2565,577,112,"burst.fill","Fire","Огонь","LB"};
 constexpr Button road[] = {
+  detonator,
+  {BatLeft,166,1175,99,"arrow.left.circle.fill","Swing left","Бита влево","X"},
+  {BatRight,420,1175,99,"arrow.right.circle.fill","Swing right","Бита вправо","B"},
+  {Nitro,2010,577,89,"flame.fill","Nitro / focus","Нитро / фокус","B"},
+  {Cannon,420,577,104,"scope","APC cannon","Пушка БТР","LB"},
   From(vehicle,Gas),From(vehicle,Brake),From(vehicle,SteerLeft),From(vehicle,SteerRight),
   brakeLever,horn,exitRide,From(vehicle,Camera),From(vehicle,Radio),
   {Accept,2010,1175,90,"a.circle","Action","Действие","A"},
   {Cancel,2010,885,90,"b.circle","Back","Назад","B"},
   trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button boat[] = {
+  detonator,
   From(vehicle,Gas),From(vehicle,Brake),exitRide,From(vehicle,Camera),
   From(vehicle,Radio),trackAim,rideFire,secondaryFire,toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button pilot[] = {
@@ -107,6 +115,7 @@ constexpr Button pilot[] = {
   {TrackAim,2220,1175,95,"scope","Bearing","Курс",""},exitRide,
   From(vehicle,Camera),From(vehicle,Radio),toolsPause,toolsCall,toolsMore,fallback};
 constexpr Button passenger[] = {
+  detonator,
   trackAim,rideFire,secondaryFire,exitRide,From(vehicle,Camera),From(vehicle,Radio),
   {Accept,2550,250,128,"checkmark","OK","Выбор","A"},
   {Cancel,2300,250,98,"arrow.backward","Back","Назад","B"},
@@ -129,6 +138,33 @@ constexpr Button activity[] = {
   {Gas,2480,1050,90,"r2.button.roundedbottom.horizontal","RT","RT",""},
   {Brake,2150,920,90,"l2.button.roundedbottom.horizontal","LT","LT",""},
   From(vehicle,Camera),toolsPause,toolsMore,fallback};
+// Append profiles so TouchPositionsV1 keys of older releases stay stable.
+constexpr Button parachute[] = {
+  {Deploy,2550,580,131,"umbrella.fill","Open chute","Раскрыть","A"},
+  {AirLeft,2010,250,104,"arrow.turn.up.left","Left brake","Левый тормоз","LT"},
+  {Flare,2280,250,110,"arrow.down.to.line","Both brakes","Оба тормоза","LT+RT"},
+  {AirRight,2550,250,104,"arrow.turn.up.right","Right brake","Правый тормоз","RT"},
+  {AirCamera,2550,885,90,"video.fill","Hold camera","Ракурс","B"},
+  {CutAway,2550,1450,75,"scissors","Hold to detach","Удержи для отцепки","Y"},
+  {Prev,2010,580,86,"l1.button.roundedbottom.horizontal","Alt left","Доп. лев.","LB"},
+  {Next,2280,580,86,"r1.button.roundedbottom.horizontal","Alt right","Доп. прав.","RB"},
+  {Camera,2280,885,86,"camera.fill","Alt camera","Доп. вид","⧉"},
+  {AirMode,976,1630,78,"arrow.uturn.backward","Return","Вернуться",""},
+  toolsMore,toolsPause
+};
+// Face buttons follow the diamond in the Bus Stop prompts.
+constexpr Button episodeActivity[] = {
+  {Accept,2280,210,106,"a.circle.fill","Confirm","Выбор","A"},
+  {Jump,2010,510,106,"x.circle.fill","Left","Влево","X"},
+  {Cancel,2550,510,106,"b.circle.fill","Right","Вправо","B"},
+  {Use,2280,810,106,"y.circle.fill","Upper","Вверх","Y"},
+  {Prev,166,1175,85,"rectangle.portrait.and.arrow.right","Leave","Выйти","LB"},
+  {Next,420,1175,85,"r1.button.roundedbottom.horizontal","RB","RB",""},
+  {Brake,2140,1120,95,"l2.button.roundedbottom.horizontal","LT","LT",""},
+  {Gas,2470,1120,95,"r2.button.roundedbottom.horizontal","RT","RT",""},
+  From(menu,Up),From(menu,Down),From(menu,Left),From(menu,Right),
+  From(vehicle,Camera),toolsPause,toolsMore,fallback
+};
 // The phone stays at the game's bottom right. Positions below are cells
 // relative to the centre key. The pad is shared across all phone contexts.
 constexpr Button phone[] = {
@@ -158,6 +194,8 @@ inline std::span<const Button> Buttons(Layout mode) {
     case Transit: return transit;
     case Swim: return swim;
     case Activity: return activity;
+    case Parachute: return parachute;
+    case EpisodeActivity: return episodeActivity;
     case DrivingPhone: return drivingPhone;
     case Scene: return scene;
     case Phone: return phone;
@@ -184,8 +222,9 @@ inline Position Place(Layout mode, const Button& b, double width, double height)
   if (mode==FlightPhone && b.action==Collective)
     return {width*.77-r,height-r-6,r};
   double x = b.x*width/2732.;
-  if ((Riding(mode) || mode==DrivingPhone) && b.x<800 && b.y<1550) x = b.x*pitch;
-  if ((Riding(mode) || mode==Foot || mode==DrivingPhone || mode==Swim) && b.x>1800) x = width-(2732-b.x)*pitch;
+  const bool episode=mode==Parachute || mode==EpisodeActivity;
+  if ((Riding(mode) || mode==DrivingPhone || episode || b.action==Detonate) && b.x<800 && b.y<1550) x = b.x*pitch;
+  if ((Riding(mode) || mode==Foot || mode==DrivingPhone || mode==Swim || episode) && b.x>1800) x = width-(2732-b.x)*pitch;
   return {std::clamp(x, r, width - r),
           std::clamp((2048 - b.y) * height / 2048., r, height - r), r};
 }

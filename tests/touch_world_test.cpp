@@ -167,6 +167,14 @@ int main() {
     return GtaivTouchEquipment(player);
   };
   CHECK(!equip(0,0).buttons(false));
+  const auto packOnly=equip(11,41);
+  CHECK(packOnly.pack && !packOnly.buttons(false));
+  CHECK(packOnly.buttons(false,true)&touch::Weapons);
+  CHECK(equip(8,36).pack && GtaivTouchEquipment(player).current==36);
+  CHECK(!equip(11,0).pack);
+  CHECK(equip(1,1).current==1);
+  equip(1,0);
+  equip(8,0);
   CHECK(!equip(9,touch::objectType).tapAim());
   CHECK(GtaivTouchEquipment(player).kind==touch::Weapon::Object);
   CHECK(equip(8,4).kind==touch::Weapon::Thrown);

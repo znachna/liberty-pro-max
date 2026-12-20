@@ -149,6 +149,7 @@ void TouchRole(Ctx& c,uint32_t base,uint32_t ped,touch::Context& ctx,uint32_t& f
   const bool bike=model && uint8_t(Native(c,base,0x57F46B33,{model}));
   const bool train=uint8_t(Native(c,base,0x22434C20,{ped}));
   ctx.layout=VehicleRole(model,driver==ped,pilot,bike,train);
+  if ((flags&Ballad) && ctx.layout==Road && model==ModelHash("apc")) flags|=SpecialRide;
   if (pilot && OneOf(model,{"annihilator","buzzard"})) flags|=ArmedPilot;
   if (pilot && model==ModelHash("buzzard")) flags|=Secondary;
   if (ctx.layout==Road && OneOf(model,{"police","police2","noose","fbi","polpatriot","police3","police4"}))
@@ -358,10 +359,13 @@ void f_008A1860(Ctx& c) {
 #if defined(TARGET_OS_IOS) && TARGET_OS_IOS && !TARGET_OS_TV
   // Refresh the action button soon after a weapon switch or leaving a car.
   static uint32_t touch_frames = 0;
+  static touch::JumpState descent;
+  static uint32_t descentOwner=0;
   // The title frontend can transiently report active while the load
   // artwork is still up. Always let the load flag win.
   const bool load = Rd8(0x018CB06C) != 0;
   if (load || touch::Busted(Rd32(0x0112D778))) {
+    descent={};
     touch::loading = true;
     touch::chase.issue();
     GtaivTouchScene(c,0,false);
@@ -409,11 +413,12 @@ void f_008A1860(Ctx& c) {
         const bool scene=uint8_t(CallGuest(c,natives::kCutsceneRunning,{}));
         controls=!phone && !save && !scene && handle && uint8_t(Native(c,base,IS_PLAYER_CONTROL_ON,{player}));
         if (modern) {
+          flags|=touch::EpisodeFlags(Rd32(0x0112D754),modern,Rd8(0x018CB4D5));
           if (scene) ctx.layout=touch::Scene;
           else if (handle && in_vehicle) TouchRole(c,base,handle,ctx,flags);
           else if (Rd32(0x0120A680)) {
-            ctx.layout=touch::Activity;
             ctx.activity=touch::currentActivity.load();
+            ctx.layout=touch::ScriptPanel(flags,ctx.activity);
           }
           else if (handle && uint8_t(Native(c,base,0x75D21B78,{handle}))) ctx.layout=touch::Swim;
           if (!scene) flags|=touch::Hints(reinterpret_cast<const char16_t*>(GPtr(0x00F38668)));
@@ -429,9 +434,39 @@ void f_008A1860(Ctx& c) {
           flags=touch::Disabled;
           controls=false;
         }
+        std::u16string_view prompt;
+        if ((flags&(touch::Lost|touch::Ballad)) && !scene && !save && !phone) {
+          const auto* text=reinterpret_cast<const char16_t*>(GPtr(0x00F38668));
+          size_t length=0;
+          while (length<600 && text[length]) ++length;
+          prompt={text,length};
+          if (ctx.layout==touch::EpisodeActivity) ctx.activity=touch::EpisodePrompt(ctx.activity,prompt);
+        }
+        if ((flags&touch::Lost) && ctx.layout==touch::Bike && (equipment.current==1 || touch::BatCue(prompt)))
+          flags|=touch::SpecialRide;
+        if (flags&touch::SpecialRide) flags&=~touch::GunReady;
+        if ((flags&touch::Ballad) && (equipment.current==36 || prompt.find(u"~INPUT_DETONATE~")!=prompt.npos)) flags|=touch::Sticky;
+        if (descentOwner!=handle) { descent={}; descentOwner=handle; }
+        if ((flags&touch::Ballad) && handle && !save && !scene) {
+          if (in_vehicle) {
+            descent={};
+            if (equipment.pack) descent.recentPack=12;
+          } else if (ctx.layout==touch::Foot || touch::MiniPanel(ctx.layout)) {
+            const bool cue=touch::ChuteCue(prompt);
+            if (equipment.pack || cue || descent.flying || descent.recentPack) {
+              const auto altitude=Float(TouchOut(c,base,0x79973C5A,handle)); // GET_CHAR_HEIGHT_ABOVE_GROUND
+              const bool air=uint8_t(Native(c,base,0x23C15141,{handle})); // IS_CHAR_IN_AIR
+              if (descent.sample(equipment.pack,air,altitude,cue)) {
+                ctx.layout=touch::Parachute;
+                ctx.activity=touch::ActivityType::Generic;
+                controls=false;
+              }
+            }
+          } else descent={};
+        } else descent={};
         if (controls) {
           flags|=touch::CanAct;
-          flags|=equipment.buttons(in_vehicle);
+          flags|=equipment.buttons(in_vehicle,flags&touch::Ballad);
           if (ctx.layout==touch::Foot) {
             if (modern && weapon==touch::Weapon::Melee && uint8_t(Native(c,base,0x68855BE7,{handle})))
               flags|=touch::InFight;
@@ -443,6 +478,7 @@ void f_008A1860(Ctx& c) {
         }
       }
     }
+    if (!in_game || !touch::overlayActive.load()) descent={};
     if (in_game && (menu || !touch::overlayActive.load())) {
       const auto item=TouchHudItem(0x011F896C);
       if (item && Float(Rd32(item+0x1c))==touch::HelpY(false,false,true))

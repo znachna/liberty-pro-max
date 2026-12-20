@@ -30,13 +30,17 @@ inline std::atomic<int> switchTarget{0};
 
 // The script announces its mini-game before the input switch. Store only
 // the type, never a pointer to the script thread.
-enum class ActivityType { Generic, Bowling, Pool, Hockey, Wrestling, Drinking };
+enum class ActivityType { Generic, Bowling, Pool, Hockey, Wrestling, Drinking, Dancing, Golf, Cards, Champagne };
 inline ActivityType ScriptActivity(std::string_view name) {
   if (name=="tenpinbowl") return ActivityType::Bowling;
   if (name=="pool_game") return ActivityType::Pool;
   if (name=="air_hockey") return ActivityType::Hockey;
   if (name=="arm_wrestling") return ActivityType::Wrestling;
   if (name=="drinking") return ActivityType::Drinking;
+  if (name=="dancing" || name=="dance" || name=="busstop" || name=="bus_stop") return ActivityType::Dancing;
+  if (name=="golf" || name=="golf_game") return ActivityType::Golf;
+  if (name=="hi_lo" || name=="hilo" || name=="hi_lo_cards" || name=="hilocrd") return ActivityType::Cards;
+  if (name=="champagne" || name=="drink_off") return ActivityType::Champagne;
   return ActivityType::Generic;
 }
 inline std::atomic<ActivityType> currentActivity{ActivityType::Generic};
@@ -77,10 +81,12 @@ constexpr Weapon Classify(uint32_t slot, uint32_t type=0) {
 struct Equipment {
   Weapon kind=Weapon::Other;
   bool canSwitch=false;
+  uint32_t current=0;
+  bool pack=false;
   bool tapAim(bool enabled=true) const { return enabled && (kind==Weapon::Gun || kind==Weapon::Melee); }
-  uint32_t buttons(bool vehicle) const {
+  uint32_t buttons(bool vehicle,bool ballad=false) const {
     if (vehicle) return CarWeapons; // X also controls the headlights.
-    return canSwitch && kind!=Weapon::Object ? Weapons : 0;
+    return (canSwitch || (ballad && pack)) && kind!=Weapon::Object ? Weapons : 0;
   }
 };
 
@@ -100,6 +106,9 @@ inline Stick Move(double x, double y, double radius) {
 // to own strength, timing and the result of each attempt.
 inline Stick ActivityStick(ActivityType type,double x,double y,double radius) {
   switch (type) {
+    case ActivityType::Golf: return Move(0,y,radius*.72);
+    case ActivityType::Dancing: return Move(x,y,radius*.62);
+    case ActivityType::Champagne: return Move(x,y,radius*.72);
     case ActivityType::Wrestling: return Move(x,0,radius*.48);
     case ActivityType::Bowling: return Move(x,y,radius*.76);
     case ActivityType::Pool: return Move(x,y,radius*1.12);

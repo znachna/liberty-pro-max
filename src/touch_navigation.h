@@ -133,6 +133,9 @@ inline bool RadarHit(Layout mode, double x, double y, double w, double h) {
          std::hypot(x-.083*w,y-.164*h) <= .107*h;
 }
 inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bool save, bool car = false, uint32_t hud = Weapons|CarWeapons|CanAct) {
+  if (EpisodeButton(a)) return ShowSpecial(l,a,hud,expanded,save);
+  if ((hud&SpecialRide) && (l==Bike || l==Road) &&
+      (a==DriveBy || a==DriveByRight || a==TrackAim)) return false;
   // HUD gestures have no independent disc or editor position.
   if (a==WeaponCycle || a==VehicleWeapon || a==LookBack) return false;
   if (a==Radio && Riding(l)) return expanded && !(hud&Disabled);
@@ -149,6 +152,8 @@ inline bool Visible(Layout l, Action a, bool expanded, bool gun, bool aiming, bo
   if (a == Pause || a == More || expanded) return true;
   if (PhoneView(l)) return PhoneControl(a,PhonePhase::Browse);
   if (l==Swim) return a==Sprint || a==Jump || (a==Use && (car || (hud&PromptY))) || (a==Pickup && (hud&PromptLB));
+  if (l==Parachute) return false;
+  if (l==EpisodeActivity) return MiniButton(ActivityType::Generic,a);
   if (l==Activity) return a==Accept || a==Cancel || a==Use || a==Jump || a==Gas || a==Brake || a==Nav;
   if (l==Transit) return a==Use || a==Accept || a==Cancel || (a>=Up && a<=Right);
   if (l==Pilot) return a==TrackAim || a==AuxFire || a==Collective || a==Use || a==Camera || (a==FlightFire && (hud&ArmedPilot));

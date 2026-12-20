@@ -729,7 +729,8 @@ touch::Equipment GtaivTouchEquipment(uint32_t player) {
     const auto id=type(i);
     available=id && id<0x3c && id!=touch::objectType;
   }
-  return {kind,available};
+  // The inventory has slots 0..11. WEAPON_EPISODIC_21 is the parachute.
+  return {kind,available,slot<=11 ? type(slot) : 0,type(11)==41};
 }
 
 void GtaivTouchScene(const Ctx& live, uint32_t player, bool canAim) {

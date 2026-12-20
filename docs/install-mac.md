@@ -2,7 +2,7 @@
 
 ## Mac, with the Builder
 
-See [Quick start](../README.md#quick-start). The Builder carries the runtime, libraries,
+For this fork, follow [Quick start](../README.md#quick-start). The downloadable Builder installs the upstream version. The Builder carries the runtime, libraries,
 translator and 7-Zip. It uses Apple's compiler. Run `builder/make_builder.sh`
 to package the Builder from source.
 [7-Zip 26.06 source](https://github.com/ip7z/7zip/releases/tag/26.06)
@@ -133,7 +133,7 @@ Use the duplicate in the next command and when the launcher asks for the
 game folder.
 
 ```bash
-git clone https://github.com/Awis13/liberty-pro-max
+git clone https://github.com/znachna/liberty-pro-max.git
 cd liberty-pro-max
 ./install.sh "/path/to/Grand Theft Auto IV"
 ```

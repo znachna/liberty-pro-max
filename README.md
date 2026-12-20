@@ -1,4 +1,28 @@
-# Liberty Pro Max
+# Liberty Pro Max · iPad Touch
+
+An independent fork of [Awis13/Liberty Pro Max](https://github.com/Awis13/liberty-pro-max)
+for playing GTA IV and its episodes on an iPad. The fork adds context-sensitive
+touch controls, optional aim assistance, a touch HUD and a Personal Team
+installation path. It also adds optional on-foot targeting on Mac.
+
+**[Build this fork](#quick-start) · [Touch controls](docs/install-devices.md#ipad-touch-controls) · [Test matrix](docs/touch-tests.md) · [Upstream changes](https://github.com/Awis13/liberty-pro-max/compare/main...znachna:liberty-pro-max:main)**
+
+| In the game | Try this |
+| --- | --- |
+| Walking | Double-tap the stick area to crouch. Tap the camera to cycle views or hold it to look behind. |
+| Combat | Tap a target, adjust aim with a drag and swipe down on the weapon icon to reload. |
+| Driving | Slide between pedals, swipe across the top to tune the radio and use either fire button. |
+| Flying | Steer with the left stick. Use the arrows for yaw and altitude. Weapons depend on the model. |
+| Phone and computer | Answer calls below the radar. Tap links, scroll pages and use the in-game address keyboard. |
+| Map | Tap the radar to pause. Drag to pan, pinch to zoom and tap to toggle a waypoint. |
+
+Open **Game → Edit touch layout** in the launcher to move controls. Reset a
+layout to see the latest defaults if you already saved custom positions.
+Touch uses Standard. A connected controller keeps your selected scheme.
+See [device notes](docs/install-devices.md) for mini-games, missions and
+the manual pad. Some actions still need verification in the relevant mission.
+
+## About the port
 
 **Grand Theft Auto IV (PC 1.0.8.0) running natively on Apple silicon Macs and iPads, and experimentally on the iPhone and Apple TV.**
 
@@ -14,10 +38,29 @@ all of the port's options, Game Mode and ultrawide screens on the Mac.
 
 **Beta.** The story can be played from a save and around the city on the Mac
 and the iPad; the iPhone and the Apple TV are experimental.
-Expect rough edges, and please report what you find in the
-[issues](https://github.com/Awis13/liberty-pro-max/issues).
+Report issues specific to this fork in [its issue tracker](https://github.com/znachna/liberty-pro-max/issues).
 
 ## Quick start
+
+Build on an Apple silicon Mac with your own PC 1.0.8.0 game files.
+Check [requirements](#what-you-need) first. Replace the example path with
+your game directory. The Mac build generates the code used by the iPad build.
+
+```sh
+git clone https://github.com/znachna/liberty-pro-max.git
+cd liberty-pro-max
+./install.sh "/path/to/Grand Theft Auto IV"
+```
+
+For a Personal Team, sign in to Xcode and connect an unlocked iPad with
+Developer Mode enabled. Run `./install-ios.sh --ipad --free` from the same
+directory. Read the [signing and renewal guide](docs/install-devices.md#free-personal-team-on-ipad)
+for memory requirements and profile expiry. For paid signing see [iPad](#ipad).
+
+### Upstream Builder
+
+The downloadable Builder below installs the upstream version. Use the
+source instructions above to get the changes in this fork.
 
 1. Download **Liberty Pro Max Builder** from the
    [releases](https://github.com/Awis13/liberty-pro-max/releases) and open it.
@@ -72,13 +115,13 @@ iPad's touch controls are there too, but small on a phone).
   [Homebrew](https://brew.sh); about 6 GB free for the build. The Mac builds
   every version.
 - **For the iPad**, also:
-  - an iPad with an M-series chip, iPadOS 17 or newer, in Developer Mode and
-    connected to the Mac by cable, with about 16 GB free;
-  - full **Xcode** with a **paid Apple developer account** signed in
-    (Xcode › Settings › Accounts): the app needs the *Extended Virtual
-    Addressing* and *Increased Memory Limit* capabilities, which free
-    accounts do not have;
-  - a controller or a keyboard.
+  - an iPad with sufficient memory, iPadOS 17 or newer, in Developer Mode
+    and connected to the Mac by cable, with about 16 GB free.
+  - full **Xcode** with your account signed in. The paid signing path
+    requests Extended Virtual Addressing and Increased Memory Limit.
+    The [Personal Team path](docs/install-devices.md#free-personal-team-on-ipad)
+    depends on the device being able to reserve the guest address space.
+  - Touch controls are included. A controller or keyboard is optional.
 - **For the iPhone** (experimental): an iPhone with iOS 17 or newer, in
   Developer Mode and connected to the Mac by cable, with about 16 GB free;
   the same Xcode and paid account; a controller or a keyboard. Which iPhones
@@ -92,7 +135,7 @@ iPad's touch controls are there too, but small on a phone).
 
 ### Mac, with the Builder
 
-See [Quick start](#quick-start). The Builder carries everything that is not
+See [Upstream Builder](#upstream-builder). The Builder carries everything that is not
 the game's code (the runtime, its libraries, the translator) and compiles only
 what it translates from your own `GTAIV.exe`, with Apple's compiler; no
 Homebrew. `builder/make_builder.sh` makes it.
@@ -100,7 +143,7 @@ Homebrew. `builder/make_builder.sh` makes it.
 ### Mac, from the Terminal
 
 ```bash
-git clone https://github.com/Awis13/liberty-pro-max
+git clone https://github.com/znachna/liberty-pro-max.git
 cd liberty-pro-max
 ./install.sh "/path/to/Grand Theft Auto IV"
 ```
@@ -142,7 +185,7 @@ over the cable, and your mods if you have any on the Mac.
 The first run takes about 40 minutes.
 
 Then open **Liberty Pro Max** on the iPad, check the settings, press
-**Play**. The defaults are 1792×1344 with SMAA at 60 fps; the game's own
+**Play**. The defaults are two thirds of the screen dimensions with SMAA at 60 fps; the game's own
 graphics menu decides the rest: lower its view and detail distance if busy
 streets drop below 60. **Frame limit** is 60, 40, 30 or Off; Off leaves the
 pace to the screen, up to 120 fps on a 120 Hz one. The game's log is
@@ -703,7 +746,7 @@ Grand Theft Auto IV is a trademark of Take-Two Interactive Software. This
 project is not affiliated with or endorsed by Rockstar Games or Take-Two.
 
 **Rights holders:** to have anything here taken down, open an
-[issue](https://github.com/Awis13/liberty-pro-max/issues) in this repository.
+[issue](https://github.com/znachna/liberty-pro-max/issues) in this repository.
 It will be taken down on request, without dispute.
 
 ## License
